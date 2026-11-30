@@ -59,13 +59,18 @@ public class SecurityConfig {
                                         .permitAll()
                                         .requestMatchers("/users/password-recovery/**")
                                         .permitAll()
+                                        .requestMatchers(
+                                                HttpMethod.GET,
+                                                "/admin/products/AdminGetProductById/*")
+                                        .hasAnyAuthority("ADMIN", "SUPPORT", "SELLER")
                                         .requestMatchers("/admin/products/**")
                                         .hasAnyAuthority("ADMIN", "SUPPORT")
                                         .requestMatchers("/admin/store-sales/*/refund")
                                         .hasAuthority("ADMIN")
-                                        .requestMatchers(
-                                                "/admin/store-sales", "/admin/store-sales/**")
-                                        .hasAnyAuthority("ADMIN", "SUPPORT")
+                                        .requestMatchers(HttpMethod.POST, "/admin/store-sales")
+                                        .hasAnyAuthority("ADMIN", "SELLER")
+                                        .requestMatchers("/admin/store-sales/**")
+                                        .hasAuthority("ADMIN")
                                         .requestMatchers(
                                                 "/admin/payments/*/refund",
                                                 "/admin/payments/*/refund/**")
@@ -112,6 +117,10 @@ public class SecurityConfig {
                                         .requestMatchers(HttpMethod.GET, "/admin/physical-returns")
                                         .hasAnyAuthority("ADMIN", "SUPPORT")
                                         .requestMatchers("/admin/**")
+                                        .hasAuthority("ADMIN")
+                                        .requestMatchers(HttpMethod.GET, "/support/role/**")
+                                        .hasAnyAuthority("ADMIN", "SUPPORT")
+                                        .requestMatchers("/support/role/**")
                                         .hasAuthority("ADMIN")
                                         .requestMatchers("/support/**")
                                         .hasAnyAuthority("ADMIN", "SUPPORT")

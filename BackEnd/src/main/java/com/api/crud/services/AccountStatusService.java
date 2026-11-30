@@ -7,6 +7,7 @@ import com.api.crud.models.enums.AccountStatus;
 import com.api.crud.repositories.*;
 
 import org.modelmapper.ModelMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,17 +28,31 @@ public class AccountStatusService {
 
     private final ModelMapper mapper;
 
+    private final AdminAccountGuard adminAccountGuard;
+
+    @Autowired
+    public AccountStatusService(
+            UserDao users,
+            AccountStatusDao statuses,
+            AccountRecoveryTokenDao tokens,
+            EmailService email,
+            ModelMapper mapper,
+            AdminAccountGuard adminAccountGuard) {
+        this.users = users;
+        this.statuses = statuses;
+        this.tokens = tokens;
+        this.email = email;
+        this.mapper = mapper;
+        this.adminAccountGuard = adminAccountGuard;
+    }
+
     public AccountStatusService(
             UserDao users,
             AccountStatusDao statuses,
             AccountRecoveryTokenDao tokens,
             EmailService email,
             ModelMapper mapper) {
-        this.users = users;
-        this.statuses = statuses;
-        this.tokens = tokens;
-        this.email = email;
-        this.mapper = mapper;
+        this(users, statuses, tokens, email, mapper, null);
     }
 
     private UserModel actor(String email) {
@@ -80,9 +95,12 @@ public class AccountStatusService {
     @Transactional
     public void deactivateMyAccount(String email) {
         UserModel actor = actor(email);
+        if (adminAccountGuard != null) adminAccountGuard.lockAdminRole();
         UserModel user = statuses.lockUser(actor.getId());
         if (user.getStatus() != AccountStatus.ACTIVE)
             throw new BusinessConflictException("Cuenta no activa");
+        if (adminAccountGuard != null)
+            adminAccountGuard.ensureAnActiveAdminRemains(user, AccountStatus.DEACTIVATED);
         change(
                 user,
                 user.getId(),
@@ -97,8 +115,11 @@ public class AccountStatusService {
         UserModel actor = admin(email);
         if (actor.getId() == userId)
             throw new BusinessConflictException("No puede bloquear su propia cuenta");
+        if (adminAccountGuard != null) adminAccountGuard.lockAdminRole();
         UserModel user = statuses.lockUser(userId);
         if (user.getStatus() == AccountStatus.BLOCKED) return;
+        if (adminAccountGuard != null)
+            adminAccountGuard.ensureAnActiveAdminRemains(user, AccountStatus.BLOCKED);
         change(user, actor.getId(), AccountStatus.BLOCKED, motive, "ADMIN_BLOCK");
     }
 
@@ -116,6 +137,7 @@ public class AccountStatusService {
             String email, Long userId, String reason, AccountStatus expected, String source) {
         String motive = reason(reason);
         UserModel actor = admin(email);
+        if (adminAccountGuard != null) adminAccountGuard.lockAdminRole();
         UserModel user = statuses.lockUser(userId);
         if (user.getStatus() != expected) {
             throw new BusinessConflictException("Estado de cuenta incompatible con esta operacion");

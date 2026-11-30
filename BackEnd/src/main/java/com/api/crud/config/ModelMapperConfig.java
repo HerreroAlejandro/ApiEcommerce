@@ -458,6 +458,9 @@ public class ModelMapperConfig {
                             mapping.map(
                                     OrderItem::getProductName,
                                     OrderItemResponseDTO::setProductName);
+                            mapping.map(
+                                    source -> source.getProductOrderItem().getType(),
+                                    OrderItemResponseDTO::setProductType);
                         });
         mapper.createTypeMap(
                         OrderItem.class,

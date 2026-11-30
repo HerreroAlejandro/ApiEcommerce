@@ -65,8 +65,9 @@ public class StoreSaleService {
     private UserModel actor(String email, boolean adminOnly) {
         UserModel actor = users.getUserByEmail(email).orElseThrow(UnauthenticatedException::new);
         if (actor.getStatus() != AccountStatus.ACTIVE) throw new UnauthenticatedException();
-        if (!actor.getRoleNames().contains("ADMIN")
-                && (adminOnly || !actor.getRoleNames().contains("SUPPORT")))
+        boolean administrator = actor.getRoleNames().contains("ADMIN");
+        boolean seller = actor.getRoleNames().contains("SELLER");
+        if (adminOnly ? !administrator : !administrator && !seller)
             throw new ForbiddenOperationException();
         return actor;
     }

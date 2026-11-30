@@ -3,9 +3,11 @@ package com.api.crud.repositories.impl;
 import com.api.crud.DTO.UserUpdateRequestDTO;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.UserModel;
+import com.api.crud.models.enums.AccountStatus;
 import com.api.crud.repositories.UserDao;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.NoResultException;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.TypedQuery;
@@ -172,6 +174,26 @@ public class UserDaoImp implements UserDao {
         UserModel user = entityManager.find(UserModel.class, id);
         response = Optional.ofNullable(user);
         return response;
+    }
+
+    @Override
+    public UserModel lockUserById(Long id) {
+        UserModel user = entityManager.find(UserModel.class, id, LockModeType.PESSIMISTIC_WRITE);
+        if (user == null) throw new ResourceNotFoundException("Usuario no encontrado");
+        entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE);
+        return user;
+    }
+
+    @Override
+    public long countUsersWithRoleAndStatus(String roleName, AccountStatus status) {
+        return entityManager
+                .createQuery(
+                        "SELECT COUNT(DISTINCT u) FROM UserModel u JOIN u.roles r "
+                                + "WHERE r.nameRole = :roleName AND u.status = :status",
+                        Long.class)
+                .setParameter("roleName", roleName)
+                .setParameter("status", status)
+                .getSingleResult();
     }
 
     @Override

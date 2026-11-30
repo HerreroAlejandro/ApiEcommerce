@@ -13,6 +13,8 @@ public interface RoleDao {
     @Query("SELECT r FROM Role r WHERE r.nameRole = :roleName")
     Optional<Role> getRoleByName(@Param("roleName") String roleName);
 
+    Role lockByName(String roleName);
+
     Optional<Role> getRoleById(Long id);
 
     void saveRole(Role role);

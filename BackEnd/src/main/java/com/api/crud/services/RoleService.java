@@ -60,23 +60,12 @@ public class RoleService {
     }
 
     public void saveRole(RoleDTO roleDTO) {
-        if (roleDao.getRoleByName(roleDTO.getNameRole()).isPresent()) {
-            throw new BusinessConflictException("Ya existe un rol con ese nombre");
-        }
-        logger.info("Starting to save new role: {} in services", roleDTO.getNameRole());
-        Role role = modelMapper.map(roleDTO, Role.class);
-        roleDao.saveRole(role);
-        logger.info("Role {} saved successfully in RoleService.", roleDTO.getNameRole());
+        throw new BusinessConflictException(
+                "El catalogo de roles es fijo; los roles se asignan desde la administracion de usuarios");
     }
 
     public boolean deleteRoleById(Long id) {
-        logger.info("Starting to delete role with id {} in services", id);
-        boolean result = roleDao.deleteRoleById(id);
-        if (result) {
-            logger.info("Role with ID {} deleted successfully", id);
-        } else {
-            logger.debug("Role with ID {} not found or deletion failed", id);
-        }
-        return result;
+        if (roleDao.getRoleById(id).isEmpty()) return false;
+        throw new BusinessConflictException("Los roles fijos del sistema no se pueden eliminar");
     }
 }

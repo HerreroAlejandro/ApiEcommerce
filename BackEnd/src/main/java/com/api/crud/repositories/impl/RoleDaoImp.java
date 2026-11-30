@@ -1,9 +1,11 @@
 package com.api.crud.repositories.impl;
 
+import com.api.crud.exceptions.ResourceNotFoundException;
 import com.api.crud.models.entity.Role;
 import com.api.crud.repositories.RoleDao;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.NoResultException;
 import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
@@ -39,6 +41,20 @@ public class RoleDaoImp implements RoleDao {
             logger.debug("No role found: {}", e.getMessage());
         }
         return Optional.ofNullable(role);
+    }
+
+    @Override
+    public Role lockByName(String roleName) {
+        try {
+            return entityManager
+                    .createQuery(
+                            "SELECT r FROM Role r WHERE r.nameRole = :roleName", Role.class)
+                    .setParameter("roleName", roleName)
+                    .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                    .getSingleResult();
+        } catch (NoResultException exception) {
+            throw new ResourceNotFoundException("Rol " + roleName + " no encontrado");
+        }
     }
 
     @Override

@@ -18,6 +18,7 @@ public class DataInitializer {
             createRoleIfNotExists(roleDao, "ADMIN");
             createRoleIfNotExists(roleDao, "SUPPORT");
             createRoleIfNotExists(roleDao, "CLIENT");
+            createRoleIfNotExists(roleDao, "SELLER");
         };
     }
 

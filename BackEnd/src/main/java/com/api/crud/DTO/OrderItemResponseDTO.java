@@ -1,5 +1,7 @@
 package com.api.crud.DTO;
 
+import com.api.crud.models.enums.ProductType;
+
 import lombok.Getter;
 import lombok.Setter;
 
@@ -30,6 +32,10 @@ public class OrderItemResponseDTO {
     @Getter
     @Setter
     private String productName;
+
+    @Getter
+    @Setter
+    private ProductType productType;
     @Getter
     @Setter
     private int refundRequestedQuantity;

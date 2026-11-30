@@ -6,9 +6,12 @@ import com.api.crud.DTO.PasswordResetDTO;
 import com.api.crud.DTO.UserDetailAdminResponseDTO;
 import com.api.crud.DTO.UserListAdminResponseDTO;
 import com.api.crud.DTO.UserResponseDTO;
+import com.api.crud.DTO.UserRoleAuditResponseDTO;
+import com.api.crud.DTO.UserRoleUpdateRequestDTO;
 import com.api.crud.exceptions.ResourceNotFoundException;
 import com.api.crud.services.AccountStatusService;
 import com.api.crud.services.UserService;
+import com.api.crud.services.UserRoleService;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -23,6 +26,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Collections;
@@ -31,6 +35,7 @@ import java.util.Optional;
 
 @RestController
 @RequestMapping("/admin")
+@Validated
 public class AdminUserController {
 
     private static final Logger logger = LoggerFactory.getLogger(AdminUserController.class);
@@ -40,6 +45,9 @@ public class AdminUserController {
 
     @Autowired
     private AccountStatusService accountStatusService;
+
+    @Autowired
+    private UserRoleService userRoleService;
 
     @GetMapping(path = "/ShowUser")
     public ResponseEntity<List<UserResponseDTO>> getUsers() {
@@ -175,5 +183,22 @@ public class AdminUserController {
     public ResponseEntity<Page<AccountStatusAuditResponseDTO>> getStatusHistory(
             @PathVariable @Positive Long id, @PageableDefault(size = 10) Pageable pageable) {
         return ResponseEntity.ok(accountStatusService.getHistory(id, pageable));
+    }
+
+    @PutMapping("/users/{id}/roles")
+    public ResponseEntity<UserDetailAdminResponseDTO> updateRoles(
+            Authentication authentication,
+            @PathVariable @Positive Long id,
+            @Valid @RequestBody UserRoleUpdateRequestDTO request) {
+        return ResponseEntity.ok(
+                userRoleService.updateRoles(authentication.getName(), id, request));
+    }
+
+    @GetMapping("/users/{id}/role-history")
+    public ResponseEntity<Page<UserRoleAuditResponseDTO>> getRoleHistory(
+            @PathVariable @Positive Long id,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return ResponseEntity.ok(userRoleService.getHistory(id, PageRequest.of(page, size)));
     }
 }
