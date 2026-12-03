@@ -75,6 +75,9 @@ export function CatalogPage() {
   const pageValue = Number(params.get('page') || 0);
   const page = Number.isInteger(pageValue) && pageValue >= 0 ? pageValue : 0;
   const type = ['PHYSICAL', 'DIGITAL'].includes(params.get('type')) ? params.get('type') : '';
+  const loadCategories = useCallback((signal) => api.categories(signal), []);
+  const { data: categoryData } = useResource(loadCategories);
+  const categories = categoryData || [];
   const load = useCallback(
     (signal) => {
       const values = Object.fromEntries(new URLSearchParams(key));
@@ -144,97 +147,113 @@ export function CatalogPage() {
                 : 'Catálogo'}
           </span>
         </div>
-        <div className="catalog-tabs" role="group" aria-label="Tipo de producto">
-          {[
-            ['', 'Todos los productos'],
-            ['PHYSICAL', 'Físicos'],
-            ['DIGITAL', 'Digitales'],
-          ].map(([value, label]) => (
-            <button
-              key={value}
-              className={type === value ? 'tab active' : 'tab'}
-              aria-pressed={type === value}
-              onClick={() => change({ type: value, page: '0' })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <form className="filters" onSubmit={filter} key={key}>
-          <label className="search-field">
-            <Icon name="search" />
-            <input
-              name="name"
-              aria-label="Buscar productos"
-              placeholder="¿Qué estás buscando?"
-              defaultValue={params.get('name') || ''}
-              maxLength={30}
-            />
-          </label>
-          <input
-            className="input category-filter"
-            name="category"
-            aria-label="Categoría"
-            placeholder="Categoría"
-            defaultValue={params.get('category') || ''}
-            maxLength={50}
-          />
-          <input
-            className="input price-filter"
-            name="minPrice"
-            type="number"
-            min="0"
-            step="0.01"
-            aria-label="Precio mínimo"
-            placeholder="Desde $"
-            defaultValue={params.get('minPrice') || ''}
-          />
-          <input
-            className="input price-filter"
-            name="maxPrice"
-            type="number"
-            min="0"
-            step="0.01"
-            aria-label="Precio máximo"
-            placeholder="Hasta $"
-            defaultValue={params.get('maxPrice') || ''}
-          />
-          <label className="check-field">
-            <input
-              type="checkbox"
-              name="inStock"
-              value="true"
-              defaultChecked={params.get('inStock') === 'true'}
-            />
-            Disponibles
-          </label>
-          <button className="button button-small" type="submit">
-            <Icon name="filter" size={16} />
-            Filtrar
-          </button>
-        </form>
-        <div className="catalog-meta">
-          <span>
-            {type === 'DIGITAL'
-              ? 'Nuevas ideas, en formato digital.'
-              : type === 'PHYSICAL'
-                ? 'Objetos para acompañar tu día.'
-                : 'Hay algo para cada forma de elegir.'}
-          </span>
-          <label>
-            Ordenar por{' '}
-            <select
-              className="sort-select"
-              value={params.get('sort') || 'idProduct,desc'}
-              onChange={(event) => change({ sort: event.target.value, page: '0' })}
-            >
-              <option value="idProduct,desc">Más recientes</option>
-              <option value="priceProduct,asc">Menor precio</option>
-              <option value="priceProduct,desc">Mayor precio</option>
-              <option value="nameProduct,asc">Nombre: A a Z</option>
-            </select>
-          </label>
-        </div>
+        <div className="catalog-layout">
+          <aside className="catalog-sidebar" aria-label="Filtros del catálogo">
+            <div className="catalog-sidebar-group">
+              <h3>Tipo de producto</h3>
+              <div className="catalog-tabs" role="group" aria-label="Tipo de producto">
+                {[
+                  ['', 'Todos los productos'],
+                  ['PHYSICAL', 'Físicos'],
+                  ['DIGITAL', 'Digitales'],
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    className={type === value ? 'tab active' : 'tab'}
+                    aria-pressed={type === value}
+                    onClick={() => change({ type: value, page: '0' })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <form className="filters" onSubmit={filter} key={key}>
+              <h3>Filtrar productos</h3>
+              <label className="search-field">
+                <Icon name="search" />
+                <input
+                  name="name"
+                  aria-label="Buscar productos"
+                  placeholder="¿Qué estás buscando?"
+                  defaultValue={params.get('name') || ''}
+                  maxLength={30}
+                />
+              </label>
+              <select
+                className="input category-filter"
+                name="category"
+                aria-label="Categoría"
+                defaultValue={params.get('category') || ''}
+              >
+                <option value="">Todas las categorías</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.name}>{category.name}</option>
+                ))}
+              </select>
+              <div className="catalog-price-range">
+                <input
+                  className="input price-filter"
+                  name="minPrice"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  aria-label="Precio mínimo"
+                  placeholder="Desde $"
+                  defaultValue={params.get('minPrice') || ''}
+                />
+                <input
+                  className="input price-filter"
+                  name="maxPrice"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  aria-label="Precio máximo"
+                  placeholder="Hasta $"
+                  defaultValue={params.get('maxPrice') || ''}
+                />
+              </div>
+              <label className="check-field">
+                <input
+                  type="checkbox"
+                  name="inStock"
+                  value="true"
+                  defaultChecked={params.get('inStock') === 'true'}
+                />
+                Disponibles
+              </label>
+              <button className="button button-small" type="submit">
+                <Icon name="filter" size={16} />
+                Aplicar filtros
+              </button>
+              <button className="text-button catalog-clear" type="button" onClick={() => setParams({})}>
+                Limpiar filtros
+              </button>
+            </form>
+          </aside>
+          <div className="catalog-results">
+            <div className="catalog-meta">
+              <span>
+                {type === 'DIGITAL'
+                  ? 'Nuevas ideas, en formato digital.'
+                  : type === 'PHYSICAL'
+                    ? 'Objetos para acompañar tu día.'
+                    : 'Hay algo para cada forma de elegir.'}
+              </span>
+              <label>
+                Ordenar por{' '}
+                <select
+                  className="sort-select"
+                  value={params.get('sort') || 'idProduct,desc'}
+                  onChange={(event) => change({ sort: event.target.value, page: '0' })}
+                >
+                  <option value="idProduct,desc">Más recientes</option>
+                  <option value="priceProduct,asc">Menor precio</option>
+                  <option value="priceProduct,desc">Mayor precio</option>
+                  <option value="nameProduct,asc">Nombre: A a Z</option>
+                </select>
+              </label>
+            </div>
         {loading ? (
           <div className="product-grid" aria-label="Cargando productos" aria-busy="true">
             {Array.from({ length: 8 }, (_, index) => (
@@ -298,7 +317,9 @@ export function CatalogPage() {
               onChange={(value) => change({ page: String(value) })}
             />
           </>
-        )}
+            )}
+          </div>
+        </div>
       </section>
       <section className="catalog-bottom container">
         <Icon name="bag" size={32} />

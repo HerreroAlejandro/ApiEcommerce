@@ -16,6 +16,11 @@ function query(values) {
 }
 
 export const api = {
+  categories: (signal) => request('/categories', { auth: false, signal }),
+  adminCategories: (signal) => request('/admin/categories', { signal }),
+  createCategory: (name) => request('/admin/categories', { method: 'POST', body: { name } }),
+  setCategoryActive: (id, active) =>
+    request(`/admin/categories/${encodeURIComponent(id)}/active`, { method: 'PATCH', body: { active } }),
   products: (filters, signal) =>
     request(`/products/ShowProducts?${query(filters)}`, { auth: false, signal }),
   product: (id, signal) =>
@@ -24,32 +29,46 @@ export const api = {
     request(`/admin/products/AdminShowProducts?${query(filters)}`, { signal }),
   adminProduct: (id, signal) =>
     request(`/admin/products/AdminGetProductById/${encodeURIComponent(id)}`, { signal }),
-  createProduct: (body) => request('/admin/products/SaveProduct', { method: 'POST', body }),
+  createProduct: (body) =>
+    request('/admin/products/SaveProduct', {
+      method: 'POST',
+      body,
+      responseType: 'text',
+    }),
   updateProduct: (id, body) =>
-    request(`/admin/products/UpdateInfo/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
+    request(`/admin/products/UpdateInfo/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+      responseType: 'text',
+    }),
   updateProductPrice: (id, newPriceProduct) =>
     request(`/admin/products/UpdatePrice/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: { newPriceProduct },
+      responseType: 'text',
     }),
   adjustProductPrice: (id, percentage) =>
     request(`/admin/products/AdjustPrice/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: { percentage },
+      responseType: 'text',
     }),
   updateProductStock: (id, newStockProduct) =>
     request(`/admin/products/UpdateStock/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: { newStockProduct },
+      responseType: 'text',
     }),
   adjustProductStock: (id, adjustment) =>
     request(`/admin/products/AdjustStock/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: { adjustment },
+      responseType: 'text',
     }),
   setProductActive: (id, active) =>
     request(`/admin/products/${active ? 'Enable' : 'Disable'}/${encodeURIComponent(id)}`, {
       method: 'PUT',
+      responseType: 'text',
     }),
   deleteProduct: (id) =>
     request(`/admin/products/DeleteProduct/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -79,6 +98,8 @@ export const api = {
     }),
   adminOrders: (filters = {}, signal) =>
     request(`/admin/orders/getOrders?${query(filters)}`, { signal }),
+  adminOrderActionQueue: (page = 0, size = 20, signal) =>
+    request(`/admin/orders/action-queue?${query({ page, size })}`, { signal }),
   adminOrder: (id, signal) =>
     request(`/admin/orders/${encodeURIComponent(id)}`, { signal }),
   adminOrderHistory: (id, page = 0, size = 20, signal) =>

@@ -6,6 +6,7 @@ import com.api.crud.models.entity.Product;
 import com.api.crud.models.entity.ProductDigital;
 import com.api.crud.models.entity.ProductPhysical;
 import com.api.crud.models.enums.ProductType;
+import com.api.crud.repositories.ProductCategoryDao;
 import com.api.crud.repositories.ProductDao;
 import com.api.crud.validation.InputRules;
 
@@ -36,9 +37,13 @@ public class ProductService {
     private ProductDao productDao;
 
     @Autowired
+    private ProductCategoryDao productCategoryDao;
+
+    @Autowired
     private ModelMapper modelMapper;
 
     public void saveProduct(ProductSaveDTO productSaveDTO) {
+        String categoryName = resolveActiveCategory(productSaveDTO.getCategory(), null);
         Product product;
         switch (productSaveDTO.getType()) {
             case DIGITAL:
@@ -62,6 +67,7 @@ public class ProductService {
                 throw new InvalidRequestException(
                         "Invalid product type: " + productSaveDTO.getType());
         }
+        product.setCategory(categoryName);
         product.setActive(true);
         productDao.saveProduct(product);
     }
@@ -303,7 +309,8 @@ public class ProductService {
                 product.setDescription(productDTO.getDescription());
             }
             if (productDTO.getCategory() != null) {
-                product.setCategory(productDTO.getCategory());
+                product.setCategory(
+                        resolveActiveCategory(productDTO.getCategory(), product.getCategory()));
             }
             if (productDTO.getImageUrl() != null) {
                 product.setImageUrl(productDTO.getImageUrl());
@@ -319,5 +326,26 @@ public class ProductService {
             updated = true;
         }
         return updated;
+    }
+
+    private String resolveActiveCategory(String requestedName, String currentName) {
+        if (!StringUtils.hasText(requestedName)) {
+            throw new InvalidRequestException("Debe seleccionar una categoria valida");
+        }
+        String name = requestedName.trim();
+        var category =
+                productCategoryDao
+                        .getByName(name)
+                        .orElseThrow(
+                                () ->
+                                        new InvalidRequestException(
+                                                "La categoria seleccionada no existe"));
+        if (!category.isActive()
+                && !category
+                        .getName()
+                        .equalsIgnoreCase(currentName == null ? "" : currentName)) {
+            throw new InvalidRequestException("La categoria seleccionada esta desactivada");
+        }
+        return category.getName();
     }
 }

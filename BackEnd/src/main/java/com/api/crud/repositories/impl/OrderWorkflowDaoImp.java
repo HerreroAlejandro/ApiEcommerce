@@ -201,4 +201,52 @@ public class OrderWorkflowDaoImp implements OrderWorkflowDao {
                 pageable,
                 count.getSingleResult());
     }
+
+    @Override
+    public Page<Order> getOperationalQueue(boolean includePaymentReview, Pageable pageable) {
+        if (pageable.getPageSize() > 100 || pageable.getOffset() > Integer.MAX_VALUE) {
+            throw new InvalidRequestException("Paginacion invalida");
+        }
+        List<PaymentStatus> payments =
+                includePaymentReview
+                        ? List.of(
+                                PaymentStatus.PAID,
+                                PaymentStatus.PARTIALLY_REFUNDED,
+                                PaymentStatus.REVIEW)
+                        : List.of(PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED);
+        String condition =
+                includePaymentReview
+                        ? " WHERE (o.orderStatus IN :statuses AND o.paymentStatus IN :payments)"
+                                + " OR (o.orderStatus = :expired AND o.paymentStatus = :review)"
+                        : " WHERE o.orderStatus IN :statuses AND o.paymentStatus IN :payments";
+        TypedQuery<Order> query =
+                entityManager.createQuery(
+                        "SELECT o FROM Order o" + condition
+                                + " ORDER BY CASE WHEN o.paymentStatus = :review AND o.orderStatus = :expired THEN 0"
+                                + " WHEN o.paymentStatus = :review THEN 1 ELSE 2 END,"
+                                + " CASE o.orderStatus WHEN :pending THEN 0 WHEN :confirmed THEN 1 WHEN :shipped THEN 2 ELSE 3 END,"
+                                + " o.purchaseDateOrder ASC, o.idOrder ASC",
+                        Order.class);
+        TypedQuery<Long> count =
+                entityManager.createQuery("SELECT COUNT(o) FROM Order o" + condition, Long.class);
+        List<OrderStatus> statuses =
+                List.of(OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.SHIPPED);
+        query.setParameter("statuses", statuses).setParameter("payments", payments);
+        count.setParameter("statuses", statuses).setParameter("payments", payments);
+        query.setParameter("review", PaymentStatus.REVIEW)
+                .setParameter("expired", OrderStatus.EXPIRED)
+                .setParameter("pending", OrderStatus.PENDING)
+                .setParameter("confirmed", OrderStatus.CONFIRMED)
+                .setParameter("shipped", OrderStatus.SHIPPED);
+        if (includePaymentReview) {
+            count.setParameter("review", PaymentStatus.REVIEW)
+                    .setParameter("expired", OrderStatus.EXPIRED);
+        }
+        List<Order> orders =
+                query.setFirstResult(Math.toIntExact(pageable.getOffset()))
+                        .setMaxResults(pageable.getPageSize())
+                        .getResultList();
+        long total = count.getSingleResult();
+        return new PageImpl<>(orders, pageable, total);
+    }
 }

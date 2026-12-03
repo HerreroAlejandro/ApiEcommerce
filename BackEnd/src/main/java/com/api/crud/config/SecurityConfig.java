@@ -88,6 +88,17 @@ public class SecurityConfig {
                                         .requestMatchers("/admin/orders/*/payment-status")
                                         .hasAuthority("ADMIN")
                                         .requestMatchers(
+                                                HttpMethod.GET,
+                                                "/admin/orders/getOrders",
+                                                "/admin/orders/*",
+                                                "/admin/orders/*/history")
+                                        .hasAnyAuthority("ADMIN", "SUPPORT", "SELLER")
+                                        .requestMatchers(
+                                                HttpMethod.PATCH,
+                                                "/admin/orders/*/status",
+                                                "/admin/orders/*/shipment")
+                                        .hasAnyAuthority("ADMIN", "SUPPORT", "SELLER")
+                                        .requestMatchers(
                                                 HttpMethod.GET, "/admin/orders/*/physical-return")
                                         .hasAnyAuthority("ADMIN", "SUPPORT")
                                         .requestMatchers(
@@ -128,6 +139,8 @@ public class SecurityConfig {
                                                 HttpMethod.GET,
                                                 "/products/ShowProducts",
                                                 "/products/GetProductById/{id}")
+                                        .permitAll()
+                                        .requestMatchers(HttpMethod.GET, "/categories")
                                         .permitAll()
                                         .requestMatchers("/products/**")
                                         .denyAll()

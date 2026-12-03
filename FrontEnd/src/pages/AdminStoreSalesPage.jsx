@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import { dateTime, money, orderLabels, paymentLabels } from '../lib/format';
 
-const newLine = () => ({ key: crypto.randomUUID(), productId: '', quantity: '1', product: null, productError: '', searching: false });
+const newLine = () => ({ key: crypto.randomUUID(), productId: '', quantity: '1', product: null, productError: '', searchTerm: '', results: [], searching: false });
 const amountInCents = (amount) => Math.round((Number(amount) || 0) * 100);
 const formatCents = (cents) => (cents / 100).toFixed(2);
 
@@ -61,11 +61,53 @@ export function AdminStoreSalesPage() {
     setItems((current) => current.map((item) => item.key === key ? { ...item, ...updates } : item));
   }
 
+  async function searchProducts(key) {
+    const item = items.find((line) => line.key === key);
+    const name = String(item?.searchTerm || '').trim();
+    if (!name) {
+      updateItem(key, { results: [], productError: 'Ingresá el nombre del producto para buscar.' });
+      return;
+    }
+    updateItem(key, { searching: true, productError: '', results: [] });
+    try {
+      const result = await api.products({ name, type: 'PHYSICAL', inStock: true, page: 0, size: 8, sort: 'nameProduct,asc' });
+      updateItem(key, {
+        results: result.content || [],
+        productError: result.content?.length ? '' : 'No hay productos físicos activos con stock que coincidan.',
+      });
+    } catch (problem) {
+      updateItem(key, { results: [], productError: problem.message || 'No se pudo buscar productos.' });
+    } finally {
+      updateItem(key, { searching: false });
+    }
+  }
+
+  async function selectProduct(key, productId) {
+    const item = items.find((line) => line.key === key);
+    if (!item) return;
+    updateItem(key, { searching: true, productError: '', results: [] });
+    try {
+      const product = await api.adminProduct(productId);
+      if (product.type !== 'PHYSICAL') throw new Error('Las ventas presenciales solo admiten productos físicos.');
+      if (!product.active) throw new Error('El producto está desactivado.');
+      if (Number(item.quantity) > Number(product.stockProduct)) throw new Error(`Stock disponible: ${product.stockProduct}.`);
+      updateItem(key, { productId: String(product.idProduct), product, searchTerm: product.nameProduct, productError: '' });
+    } catch (problem) {
+      updateItem(key, { productId: '', product: null, productError: problem.message || 'No se pudo consultar el producto.' });
+    } finally {
+      updateItem(key, { searching: false });
+    }
+  }
+
+  function clearProduct(key) {
+    updateItem(key, { productId: '', product: null, productError: '', results: [], searchTerm: '' });
+  }
+
   async function loadProduct(key) {
     const item = items.find((line) => line.key === key);
     const id = String(item?.productId || '').trim();
     if (!/^\d+$/.test(id)) {
-      updateItem(key, { product: null, productError: id ? 'Ingresá un ID válido.' : '' });
+      updateItem(key, { product: null, productError: id ? 'Seleccioná un producto de la búsqueda.' : '' });
       return null;
     }
     updateItem(key, { searching: true, productError: '' });
@@ -92,6 +134,7 @@ export function AdminStoreSalesPage() {
 
   async function submitSale(event) {
     event.preventDefault();
+    const form = new FormData(formRef.current);
     setBusy(true);
     setError(null);
     setMessage('');
@@ -105,7 +148,6 @@ export function AdminStoreSalesPage() {
       if (deliveryMethod === 'SHIPPING' && !formRef.current.elements.recipientName.value.trim())
         throw new Error('Completá los datos de envío.');
 
-      const form = new FormData(event.currentTarget);
       const body = {
         items: items.map((item) => ({ productId: Number(item.productId), quantity: Number(item.quantity) })),
         deliveryMethod,
@@ -196,9 +238,14 @@ export function AdminStoreSalesPage() {
 
         <div className="admin-store-sale-lines-heading"><h3>Productos físicos</h3><button className="button button-outline button-small" type="button" onClick={() => setItems((current) => [...current, newLine()])}>Agregar producto</button></div>
         <div className="admin-store-sale-lines">{items.map((item, index) => <div className="admin-store-sale-line" key={item.key}>
-          <Field label="ID de producto" type="number" min="1" value={item.productId} onChange={(event) => updateItem(item.key, { productId: event.target.value, product: null, productError: '' })} onBlur={() => loadProduct(item.key).catch(() => {})} required />
+          <div className="admin-store-product-search">
+            <label className="field"><span>Buscar producto por nombre</span><input className="input" value={item.product ? item.product.nameProduct : item.searchTerm} placeholder="Ej.: Libro, auriculares…" disabled={item.searching || !!item.product} onChange={(event) => updateItem(item.key, { searchTerm: event.target.value, results: [], productError: '' })} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); searchProducts(item.key); } }} /></label>
+            {item.product ? <button className="text-button" type="button" onClick={() => clearProduct(item.key)}>Cambiar</button> : <button className="button button-outline button-small" type="button" disabled={item.searching || !item.searchTerm.trim()} onClick={() => searchProducts(item.key)}>{item.searching ? 'Buscando…' : 'Buscar'}</button>}
+            {item.results.length > 0 && <ul className="admin-store-product-results">{item.results.map((product) => <li key={product.idProduct}><button type="button" onClick={() => selectProduct(item.key, product.idProduct)}><span><strong>{product.nameProduct}</strong><small>{product.category}</small></span><span>{money(product.priceProduct)}</span></button></li>)}</ul>}
+            {item.productError && <span className="danger-text">{item.productError}</span>}
+          </div>
           <Field label="Cantidad" type="number" min="1" max="99999999" value={item.quantity} onChange={(event) => changeQuantity(item.key, event.target.value)} required />
-          <div className="admin-store-line-info">{item.searching ? 'Consultando…' : item.product ? <><strong>{item.product.nameProduct}</strong><span>{money(item.product.priceProduct)} · stock {item.product.stockProduct}</span></> : <span className={item.productError ? 'danger-text' : 'muted'}>{item.productError || 'Ingresá el ID y salí del campo para consultar.'}</span>}</div>
+          <div className="admin-store-line-info">{item.searching ? 'Consultando detalle y stock…' : item.product ? <><strong>{item.product.nameProduct}</strong><span>{money(item.product.priceProduct)} · stock {item.product.stockProduct}</span></> : <span className="muted">Seleccioná un resultado para ver precio y stock.</span>}</div>
           <button className="text-button danger-text" type="button" disabled={items.length === 1} onClick={() => setItems((current) => current.filter((line) => line.key !== item.key))}>Quitar línea</button>
           <span className="admin-store-line-subtotal">Subtotal: {item.product ? money(item.product.priceProduct * Number(item.quantity || 0)) : '—'}</span>
         </div>)}</div>

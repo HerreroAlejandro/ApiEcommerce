@@ -32,6 +32,7 @@ export function createHttpClient({
       const response = await fetcher(`${base}${path}`, {
         method,
         signal: controller.signal,
+        cache: 'no-store',
         credentials: 'omit',
         headers: {
           Accept: 'application/json, application/problem+json, text/plain',
@@ -47,7 +48,7 @@ export function createHttpClient({
       const text = response.status === 204 ? '' : await response.text();
       let data = text;
       const contentType = response.headers.get('content-type') || '';
-      const expectsRawText = responseType === 'text';
+      const expectsRawText = response.ok && responseType === 'text';
       if (text && !expectsRawText && contentType.includes('json')) {
         try {
           data = JSON.parse(text);
@@ -56,11 +57,20 @@ export function createHttpClient({
         }
       }
       if (!response.ok) {
+        const unauthorizedMessage = token
+          ? 'Tu sesión venció. Volvé a ingresar.'
+          : path === '/users/login'
+            ? 'El correo o la contraseña no son correctos.'
+            : 'Iniciá sesión para realizar esta operación.';
+        const message =
+          response.status === 401 && path === '/users/login'
+            ? unauthorizedMessage
+            : data?.detail ||
+              (response.status === 401
+                ? unauthorizedMessage
+                : 'No pudimos completar la operación.');
         throw new ApiError(
-          data?.detail ||
-            (response.status === 401
-              ? 'Tu sesión venció. Volvé a ingresar.'
-              : 'No pudimos completar la operación.'),
+          message,
           {
             status: response.status,
             code: data?.code,

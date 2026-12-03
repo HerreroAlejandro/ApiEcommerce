@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { dateTime, money, orderLabels, paymentLabels } from '../lib/format';
 import { ErrorMessage, Field, Loading, PageTitle, Pagination, ResourceError } from '../components/ui';
 
@@ -13,9 +14,13 @@ function Status({ value, labels }) {
 
 export function AdminOrdersPage() {
   const [page, setPage] = useState(0);
+  const [attentionPage, setAttentionPage] = useState(0);
   const [filters, setFilters] = useState({ email: '', status: '', paymentStatus: '', start: '', end: '' });
   const [applied, setApplied] = useState({});
   const [result, setResult] = useState(null);
+  const [attention, setAttention] = useState(null);
+  const [attentionLoading, setAttentionLoading] = useState(true);
+  const [attentionError, setAttentionError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -33,6 +38,20 @@ export function AdminOrdersPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  const loadAttention = useCallback(async () => {
+    setAttentionLoading(true);
+    setAttentionError(null);
+    try {
+      setAttention(await api.adminOrderActionQueue(attentionPage, 20));
+    } catch (problem) {
+      setAttentionError(problem);
+    } finally {
+      setAttentionLoading(false);
+    }
+  }, [attentionPage]);
+
+  useEffect(() => { loadAttention(); }, [loadAttention]);
+
   function applyFilters(event) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
@@ -48,13 +67,44 @@ export function AdminOrdersPage() {
     setPage(0);
   }
 
+  function nextAction(order) {
+    if (order.paymentStatus === 'REVIEW') return 'Resolver pago en revision';
+    if (order.orderStatus === 'PENDING') return 'Confirmar pedido';
+    if (order.orderStatus === 'CONFIRMED') {
+      if (order.deliveryMethod === 'SHIPPING') return 'Preparar y despachar';
+      if (order.deliveryMethod === 'STORE_PICKUP') return 'Coordinar retiro';
+      return 'Completar entrega digital';
+    }
+    return 'Confirmar entrega';
+  }
+
   const orders = result?.content || [];
   return (
     <div className="container section admin-orders">
-      <PageTitle eyebrow="Administración" title="Pedidos">
-        Consultá compras, pagos y entregas. Los cambios operativos quedan registrados en el historial.
+      <PageTitle eyebrow="Administracion" title="Pedidos">
+        Consulta compras, pagos y entregas. Los cambios operativos quedan registrados en el historial.
       </PageTitle>
       <ErrorMessage error={error} />
+      <section className="admin-attention" aria-labelledby="admin-attention-title">
+        <div className="admin-attention-heading"><div><span className="eyebrow">Prioridad operativa</span><h2 id="admin-attention-title">Cola de trabajo</h2></div><button className="text-button" onClick={loadAttention} disabled={attentionLoading}>{attentionLoading ? 'Actualizando...' : 'Actualizar'}</button></div>
+        <p className="muted admin-attention-description">Primero aparecen pagos en revision, incluidos cobros tardios en pedidos vencidos; luego pedidos por confirmar, preparar y entregar. Cancelados y entregados quedan fuera de esta cola.</p>
+        {attentionError ? <p className="admin-inline-note">No se pudo cargar la cola operativa. Podes seguir usando los filtros de abajo.</p> : attentionLoading ? <Loading>Buscando pedidos...</Loading> : attention?.content?.length ? (
+          <>
+            <div className="admin-attention-list">
+              {attention.content.map((order) => (
+                <Link className="panel admin-attention-row" key={order.idOrder} to={`/admin/pedidos/${order.idOrder}`}>
+                  <span className="admin-attention-action">{nextAction(order)}</span>
+                  <span className="admin-attention-order"><strong>Pedido #{order.idOrder}</strong><small>{order.userEmail || `Usuario #${order.userId ?? '?'}`} | {dateTime(order.purchaseDateOrder)}</small></span>
+                  <span className="admin-order-statuses"><Status value={order.orderStatus} labels={orderLabels} /><Status value={order.paymentStatus} labels={paymentLabels} /></span>
+                  <strong>{money(order.totalOrder)}</strong>
+                  <span className="admin-order-open">Abrir</span>
+                </Link>
+              ))}
+            </div>
+            <Pagination page={attentionPage} totalPages={attention.totalPages || 0} onChange={setAttentionPage} />
+          </>
+        ) : <div className="panel admin-empty"><p>No hay pedidos activos que requieran una accion ahora.</p></div>}
+      </section>
       <form className="panel admin-order-filters" onSubmit={applyFilters}>
         <Field label="Correo del cliente" name="email" type="email" placeholder="cliente@correo.com" defaultValue={filters.email} maxLength={254} />
         <label className="field"><span>Estado del pedido</span><select className="input" name="status" defaultValue={filters.status}><option value="">Todos</option>{Object.entries(orderLabels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>
@@ -63,15 +113,15 @@ export function AdminOrdersPage() {
         <Field label="Hasta" name="end" type="datetime-local" defaultValue={filters.end} />
         <div className="admin-actions"><button className="button button-small">Filtrar</button><button className="button button-outline button-small" type="button" onClick={clearFilters}>Limpiar</button></div>
       </form>
-      {loading ? <Loading>Cargando pedidos…</Loading> : error ? <ResourceError error={error} retry={load} /> : orders.length === 0 ? <div className="panel admin-empty"><h2>No hay pedidos para mostrar</h2><p className="muted">Probá cambiar los filtros.</p></div> : (
+      {loading ? <Loading>Cargando pedidos...</Loading> : error ? <ResourceError error={error} retry={load} /> : orders.length === 0 ? <div className="panel admin-empty"><h2>No hay pedidos para mostrar</h2><p className="muted">Proba cambiar los filtros.</p></div> : (
         <div className="admin-order-list">
           {orders.map((order) => (
             <Link className="panel admin-order-row" key={order.idOrder} to={`/admin/pedidos/${order.idOrder}`}>
               <div className="admin-order-heading"><strong>Pedido #{order.idOrder}</strong><span>{dateTime(order.purchaseDateOrder)}</span></div>
-              <div className="admin-order-customer"><span>{order.userEmail || `Usuario #${order.userId ?? '—'}`}</span><small>{channelLabels[order.salesChannel] || order.salesChannel} · {deliveryLabels[order.deliveryMethod] || order.deliveryMethod}</small></div>
+              <div className="admin-order-customer"><span>{order.userEmail || `Usuario #${order.userId ?? '?'}`}</span><small>{channelLabels[order.salesChannel] || order.salesChannel} ? {deliveryLabels[order.deliveryMethod] || order.deliveryMethod}</small></div>
               <div className="admin-order-statuses"><Status value={order.orderStatus} labels={orderLabels} /><Status value={order.paymentStatus} labels={paymentLabels} /></div>
               <strong className="admin-order-total">{money(order.totalOrder)}</strong>
-              <span className="admin-order-open">Ver detalle →</span>
+              <span className="admin-order-open">Ver detalle ?</span>
             </Link>
           ))}
         </div>
@@ -83,6 +133,7 @@ export function AdminOrdersPage() {
 
 export function AdminOrderPage() {
   const { id } = useParams();
+  const { token } = useAuth();
   const [order, setOrder] = useState(null);
   const [history, setHistory] = useState(null);
   const [historyPage, setHistoryPage] = useState(0);
@@ -147,6 +198,13 @@ export function AdminOrderPage() {
   const paid = ['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus);
   const shipping = order.deliveryMethod === 'SHIPPING';
   const canCancel = ['PENDING', 'CONFIRMED'].includes(order.orderStatus) && ['PENDING', 'FAILED', 'REFUNDED'].includes(order.paymentStatus);
+  let canCancelAsOperator = false;
+  try {
+    const payload = token && JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    canCancelAsOperator = payload?.roles?.some((role) => ['ADMIN', 'SUPPORT'].includes(role)) || false;
+  } catch {
+    canCancelAsOperator = false;
+  }
   const nextStatus = order.orderStatus === 'PENDING' && paid
     ? 'CONFIRMED'
     : order.orderStatus === 'CONFIRMED' && paid
@@ -172,7 +230,7 @@ export function AdminOrderPage() {
             <div className="admin-order-statuses"><Status value={order.orderStatus} labels={orderLabels} /><Status value={order.paymentStatus} labels={paymentLabels} /></div>
             <div className="admin-actions admin-order-controls">
               {nextStatus && <button className="button button-small" disabled={busy} onClick={() => setForm({ kind: 'status', status: nextStatus, title: `Marcar como ${orderLabels[nextStatus]?.toLowerCase()}` })}>{orderLabels[nextStatus]}</button>}
-              {canCancel && <button className="button button-outline button-small danger" disabled={busy} onClick={() => setForm({ kind: 'cancel', title: 'Cancelar pedido' })}>Cancelar pedido</button>}
+              {canCancel && canCancelAsOperator && <button className="button button-outline button-small danger" disabled={busy} onClick={() => setForm({ kind: 'cancel', title: 'Cancelar pedido' })}>Cancelar pedido</button>}
               {shipping && paid && ['CONFIRMED', 'SHIPPED'].includes(order.orderStatus) && <button className="button button-outline button-small" disabled={busy} onClick={() => setForm({ kind: 'shipment', title: 'Seguimiento del envío' })}>{tracking ? 'Actualizar seguimiento' : 'Cargar seguimiento'}</button>}
               <button className="button button-outline button-small" disabled={busy} onClick={() => loadHistory()}>Historial</button>
             </div>

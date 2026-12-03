@@ -37,4 +37,6 @@ public interface OrderWorkflowDao {
             LocalDateTime start,
             LocalDateTime end,
             Pageable pageable);
+
+    Page<Order> getOperationalQueue(boolean includePaymentReview, Pageable pageable);
 }

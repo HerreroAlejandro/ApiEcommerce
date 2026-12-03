@@ -67,6 +67,14 @@ public class AdminOrderController {
                 orderService.getAdminOrders(email, status, paymentStatus, start, end, pageable));
     }
 
+    @GetMapping("/action-queue")
+    public ResponseEntity<Page<OrderAdminListDTO>> getOperationalQueue(
+            Authentication authentication,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return ResponseEntity.ok(
+                orderService.getOperationalOrderQueue(authentication.getName(), pageable));
+    }
+
     @GetMapping("/{orderId}")
     public ResponseEntity<OrderAdminDetailDTO> getOrderById(@PathVariable @Positive Long orderId) {
         return ResponseEntity.ok(orderService.getAdminOrder(orderId));

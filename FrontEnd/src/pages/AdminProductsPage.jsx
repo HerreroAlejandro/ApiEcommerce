@@ -26,6 +26,8 @@ export function AdminProductsPage() {
   const [editor, setEditor] = useState(null);
   const [action, setAction] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [categories, setCategories] = useState([]);
+  const [newCategoryName, setNewCategoryName] = useState('');
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -41,6 +43,49 @@ export function AdminProductsPage() {
 
   useEffect(() => { loadProducts(); }, [loadProducts]);
 
+  const loadCategories = useCallback(async () => {
+    try {
+      setCategories(await api.adminCategories());
+    } catch (problem) {
+      setError(problem);
+    }
+  }, []);
+
+  useEffect(() => { loadCategories(); }, [loadCategories]);
+
+  async function addCategory(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const category = await api.createCategory(newCategoryName.trim());
+      setNewCategoryName('');
+      await loadCategories();
+      setEditor((current) => current
+        ? { ...current, data: { ...current.data, category: category.name } }
+        : current);
+      setMessage(`Se agregó la categoría “${category.name}”.`);
+    } catch (problem) {
+      setError(problem);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleCategory(category) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setCategoryActive(category.id, !category.active);
+      await loadCategories();
+      setMessage(category.active ? 'Categoría desactivada.' : 'Categoría activada.');
+    } catch (problem) {
+      setError(problem);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function applyFilters(event) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
@@ -51,7 +96,7 @@ export function AdminProductsPage() {
   function startCreate() {
     setError(null);
     setMessage('');
-    setEditor({ id: null, data: { ...blankProduct } });
+    setEditor({ id: null, data: { ...blankProduct }, originalData: { ...blankProduct } });
   }
 
   async function startEdit(productId) {
@@ -60,9 +105,11 @@ export function AdminProductsPage() {
     setBusy(true);
     try {
       const product = await api.adminProduct(productId);
+      const data = Object.fromEntries(Object.entries(product).map(([key, value]) => [key, value ?? '']));
       setEditor({
         id: productId,
-        data: Object.fromEntries(Object.entries(product).map(([key, value]) => [key, value ?? ''])),
+        data,
+        originalData: { ...data },
       });
     } catch (problem) {
       setError(problem);
@@ -78,9 +125,25 @@ export function AdminProductsPage() {
     setError(null);
     try {
       if (editor.id) {
-        const body = Object.fromEntries(Object.entries(values).filter(([key, value]) =>
-          ['nameProduct', 'description', 'category', 'imageUrl', 'downloadLink', 'license'].includes(key) && value !== '',
-        ));
+        const editableFields = [
+          'nameProduct',
+          'description',
+          'category',
+          'imageUrl',
+          'downloadLink',
+          'license',
+        ];
+        const clearableFields = ['description', 'imageUrl', 'license'];
+        const body = Object.fromEntries(
+          Object.entries(values).filter(([key, value]) => {
+            if (!editableFields.includes(key)) return false;
+            const originalValue = String(editor.originalData[key] ?? '');
+            return (
+              value !== originalValue &&
+              (value !== '' || clearableFields.includes(key))
+            );
+          }),
+        );
         await api.updateProduct(editor.id, body);
         setMessage('Se actualizaron los datos del producto.');
       } else {
@@ -130,8 +193,19 @@ export function AdminProductsPage() {
   async function toggleActive(product) {
     setBusy(true);
     setError(null);
+    const active = !product.active;
     try {
-      await api.setProductActive(product.idProduct, !product.active);
+      await api.setProductActive(product.idProduct, active);
+      setResult((current) =>
+        current
+          ? {
+              ...current,
+              content: current.content.map((item) =>
+                item.idProduct === product.idProduct ? { ...item, active } : item,
+              ),
+            }
+          : current,
+      );
       setMessage(product.active ? 'Producto desactivado.' : 'Producto activado.');
       await loadProducts();
     } catch (problem) {
@@ -165,6 +239,30 @@ export function AdminProductsPage() {
       <ErrorMessage error={error} />
       <SuccessMessage>{message}</SuccessMessage>
 
+      <section className="panel admin-editor">
+        <div className="admin-panel-heading">
+          <div><span className="eyebrow">Catálogo</span><h2>Categorías</h2></div>
+        </div>
+        <form className="admin-inline-form" onSubmit={addCategory}>
+          <Field label="Nueva categoría" name="newCategoryName" value={newCategoryName} onChange={(event) => setNewCategoryName(event.target.value)} required maxLength={50} />
+          <button className="button" disabled={busy || !newCategoryName.trim()}>Agregar</button>
+        </form>
+        {categories.length > 0 && (
+          <ul className="admin-category-list">
+            {categories.map((category) => (
+              <li key={category.id}>
+                <span>{category.name}</span>
+                <span className={`admin-status ${category.active ? 'is-active' : ''}`}>{category.active ? 'Activa' : 'Desactivada'}</span>
+                <button className="button button-outline button-small" disabled={busy} onClick={() => toggleCategory(category)}>
+                  {category.active ? 'Desactivar' : 'Activar'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="muted admin-help">Las categorías con productos asignados no se pueden desactivar. Primero reasigná esos productos.</p>
+      </section>
+
       {editor && (
         <section className="panel admin-editor">
           <div className="admin-panel-heading">
@@ -175,15 +273,15 @@ export function AdminProductsPage() {
             <div className="admin-form-grid">
               <Field label="Nombre" name="nameProduct" defaultValue={editor.data.nameProduct} required minLength={2} maxLength={30} />
               {!editor.id && <Field label="Precio (ARS)" name="priceProduct" type="number" min="0.01" step="0.01" defaultValue={editor.data.priceProduct} required />}
-              <Field label="Categoría" name="category" defaultValue={editor.data.category} required maxLength={50} />
+              <label className="field"><span>Categoría</span><select className="input" name="category" value={editor.data.category} onChange={(event) => setEditor({ ...editor, data: { ...editor.data, category: event.target.value } })} required><option value="">Elegí una categoría</option>{categories.filter((category) => category.active || category.name === editor.data.category).map((category) => <option key={category.id} value={category.name}>{category.name}{category.active ? '' : ' (desactivada)'}</option>)}</select></label>
               {!editor.id && <label className="field"><span>Tipo</span><select className="input" name="type" value={editor.data.type} onChange={(event) => setEditor({ ...editor, data: { ...editor.data, type: event.target.value } })}><option value="PHYSICAL">Físico</option><option value="DIGITAL">Digital</option></select></label>}
-              <Field label="URL de imagen (opcional)" name="imageUrl" type="url" defaultValue={editor.data.imageUrl} maxLength={200} />
+              <Field label="URL de imagen (opcional)" name="imageUrl" type={editor.id ? 'text' : 'url'} inputMode="url" placeholder="https://…" defaultValue={editor.data.imageUrl} maxLength={200} />
               <label className="field admin-span"><span>Descripción</span><textarea className="input admin-textarea" name="description" defaultValue={editor.data.description} maxLength={200} rows={3} /></label>
               {editor.data.type === 'PHYSICAL' ? (
                 !editor.id && <Field label="Stock inicial" name="stockProduct" type="number" min="0" step="1" defaultValue={editor.data.stockProduct} required />
               ) : (
                 <>
-                  <Field label="Enlace de descarga" name="downloadLink" type="url" defaultValue={editor.data.downloadLink} required={!editor.id} maxLength={200} />
+                  <Field label="Enlace de descarga" name="downloadLink" type={editor.id ? 'text' : 'url'} inputMode="url" placeholder="https://…" defaultValue={editor.data.downloadLink} required={!editor.id} maxLength={200} />
                   <Field label="Licencia (opcional)" name="license" defaultValue={editor.data.license} maxLength={50} />
                 </>
               )}
@@ -206,7 +304,7 @@ export function AdminProductsPage() {
 
       <form className="panel admin-filters" onSubmit={applyFilters}>
         <Field label="Nombre" name="name" placeholder="Buscar producto" defaultValue={filters.name} />
-        <Field label="Categoría" name="category" placeholder="Categoría" defaultValue={filters.category} />
+        <label className="field"><span>Categoría</span><select className="input" name="category" defaultValue={filters.category}><option value="">Todas</option>{categories.map((category) => <option key={category.id} value={category.name}>{category.name}{category.active ? '' : ' (desactivada)'}</option>)}</select></label>
         <label className="field"><span>Tipo</span><select className="input" name="type" defaultValue={filters.type}><option value="">Todos</option><option value="PHYSICAL">Físico</option><option value="DIGITAL">Digital</option></select></label>
         <Field label="Precio mínimo" name="minPrice" type="number" min="0" step="0.01" placeholder="Desde" />
         <Field label="Precio máximo" name="maxPrice" type="number" min="0" step="0.01" placeholder="Hasta" />

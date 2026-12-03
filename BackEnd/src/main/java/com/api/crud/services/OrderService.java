@@ -147,7 +147,11 @@ public class OrderService {
         shipping.validate(request);
         UserModel actor = user(email);
         if (actor.getRoleNames().stream()
-                .noneMatch(role -> role.equals("ADMIN") || role.equals("SUPPORT"))) {
+                .noneMatch(
+                        role ->
+                                role.equals("ADMIN")
+                                        || role.equals("SUPPORT")
+                                        || role.equals("SELLER"))) {
             throw new ForbiddenOperationException();
         }
         Order order = workflow.lockOrder(id);
@@ -196,6 +200,15 @@ public class OrderService {
             LocalDateTime end,
             Pageable pageable) {
         return workflow.search(null, email, status, payment, start, end, pageable)
+                .map(order -> mapper.map(order, OrderAdminListDTO.class));
+    }
+
+    public Page<OrderAdminListDTO> getOperationalOrderQueue(
+            String email, Pageable pageable) {
+        UserModel actor = user(email);
+        boolean includePaymentReview =
+                actor.getRoleNames().contains("ADMIN") || actor.getRoleNames().contains("SUPPORT");
+        return workflow.getOperationalQueue(includePaymentReview, pageable)
                 .map(order -> mapper.map(order, OrderAdminListDTO.class));
     }
 
@@ -405,8 +418,19 @@ public class OrderService {
         String motive = reason(reason);
         if (status == null) throw new InvalidRequestException("Estado requerido");
         UserModel actor = user(email);
+        boolean seller = actor.getRoleNames().contains("SELLER");
         if (actor.getRoleNames().stream()
-                .noneMatch(role -> role.equals("ADMIN") || role.equals("SUPPORT"))) {
+                .noneMatch(
+                        role ->
+                                role.equals("ADMIN")
+                                        || role.equals("SUPPORT")
+                                        || role.equals("SELLER"))) {
+            throw new ForbiddenOperationException();
+        }
+        if (seller
+                && !actor.getRoleNames().contains("ADMIN")
+                && !actor.getRoleNames().contains("SUPPORT")
+                && status == OrderStatus.CANCELED) {
             throw new ForbiddenOperationException();
         }
         Order order = workflow.lockOrder(id);

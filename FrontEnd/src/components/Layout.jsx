@@ -10,15 +10,18 @@ export function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   let canManageProducts = false;
+  let canManageOrders = false;
   let canManageUsers = false;
   let canCreateStoreSales = false;
   try {
     const payload = token && JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
     canManageProducts = payload?.roles?.some((role) => ['ADMIN', 'SUPPORT'].includes(role)) || false;
+    canManageOrders = payload?.roles?.some((role) => ['ADMIN', 'SUPPORT', 'SELLER'].includes(role)) || false;
     canManageUsers = payload?.roles?.includes('ADMIN') || false;
     canCreateStoreSales = payload?.roles?.some((role) => ['ADMIN', 'SELLER'].includes(role)) || false;
   } catch {
     canManageProducts = false;
+    canManageOrders = false;
   }
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -43,36 +46,17 @@ export function Layout() {
           </Link>
           <nav className="main-nav" aria-label="Principal">
             <Link
-              to="/"
+              to="/#catalogo"
               className={
                 location.pathname === '/' && !location.search.includes('type=') ? 'selected' : ''
               }
             >
               Explorar
             </Link>
-            <Link
-              to="/?type=PHYSICAL"
-              className={
-                location.pathname === '/' && location.search.includes('PHYSICAL') ? 'selected' : ''
-              }
-            >
-              Físicos
-            </Link>
-            <Link
-              to="/?type=DIGITAL"
-              className={
-                location.pathname === '/' && location.search.includes('DIGITAL') ? 'selected' : ''
-              }
-            >
-              Digitales
-            </Link>
             {user && canManageProducts && (
               <>
                 <Link to="/admin/productos" className={location.pathname === '/admin/productos' ? 'selected' : ''}>
                   Productos
-                </Link>
-                <Link to="/admin/pedidos" className={location.pathname.startsWith('/admin/pedidos') ? 'selected' : ''}>
-                  Pedidos
                 </Link>
                 <Link to="/admin/contracargos" className={location.pathname === '/admin/contracargos' ? 'selected' : ''}>
                   Contracargos
@@ -91,6 +75,11 @@ export function Layout() {
                   <Link to="/admin/usuarios" className={location.pathname === '/admin/usuarios' ? 'selected' : ''}>Usuarios</Link>
                 </>}
               </>
+            )}
+            {user && canManageOrders && (
+              <Link to="/admin/pedidos" className={location.pathname.startsWith('/admin/pedidos') ? 'selected' : ''}>
+                Pedidos
+              </Link>
             )}
             {user && canCreateStoreSales && (
               <Link to="/admin/ventas-presenciales" className={location.pathname === '/admin/ventas-presenciales' ? 'selected' : ''}>

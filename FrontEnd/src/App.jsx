@@ -44,12 +44,14 @@ export default function App() {
         </Route>
         <Route element={<ProtectedRoute roles={['ADMIN', 'SUPPORT']} />}>
           <Route path="admin/productos" element={<AdminProductsPage />} />
-          <Route path="admin/pedidos" element={<AdminOrdersPage />} />
-          <Route path="admin/pedidos/:id" element={<AdminOrderPage />} />
           <Route path="admin/contracargos" element={<AdminChargebacksPage />} />
           <Route path="admin/devoluciones" element={<AdminPhysicalReturnsPage />} />
           <Route path="admin/descargas" element={<AdminDigitalDeliveriesPage />} />
           <Route path="admin/carritos" element={<AdminCartsPage />} />
+        </Route>
+        <Route element={<ProtectedRoute roles={['ADMIN', 'SUPPORT', 'SELLER']} />}>
+          <Route path="admin/pedidos" element={<AdminOrdersPage />} />
+          <Route path="admin/pedidos/:id" element={<AdminOrderPage />} />
         </Route>
         <Route element={<ProtectedRoute roles={['ADMIN', 'SELLER']} />}>
           <Route path="admin/ventas-presenciales" element={<AdminStoreSalesPage />} />
