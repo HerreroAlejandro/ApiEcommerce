@@ -22,12 +22,15 @@ const refundLabels = { REQUESTED: 'Solicitado', PROCESSING: 'En proceso', CONFIR
 const when = (value) => value ? new Intl.DateTimeFormat('es-AR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—';
 
 function PaymentCard({ payment, selected, onClick }) {
-  return <button type="button" className={`panel admin-payment-card ${selected ? 'is-selected' : ''}`} onClick={onClick}>
-    <div><strong>Pago #{payment.id}</strong><span>{payment.providerPaymentId}</span></div>
-    <div><strong>{money(payment.amount)}</strong><span>Reembolsado {money(payment.refundedAmount)}</span></div>
-    <div><strong>{payment.providerStatus}</strong><span>{payment.paymentMethod || payment.paymentType || 'Medio no indicado'}</span></div>
-    <small>{reviewLabels[payment.reviewReason] || payment.reviewReason}</small>
-  </button>;
+  return <div className="admin-payment-row">
+    <button type="button" className={`panel admin-payment-card ${selected ? 'is-selected' : ''}`} onClick={onClick}>
+      <div><strong>Pago #{payment.id}</strong><span>{payment.providerPaymentId}</span></div>
+      <div><strong>{money(payment.amount)}</strong><span>Reembolsado {money(payment.refundedAmount)}</span></div>
+      <div><strong>{payment.providerStatus}</strong><span>{payment.paymentMethod || payment.paymentType || 'Medio no indicado'}</span></div>
+      <small>{reviewLabels[payment.reviewReason] || payment.reviewReason}</small>
+    </button>
+    {payment.orderId && <Link className="button button-outline button-small admin-payment-order-link" to={`/admin/pedidos/${payment.orderId}`}>Pedido #{payment.orderId}</Link>}
+  </div>;
 }
 
 export function AdminPaymentsPage() {
@@ -139,11 +142,13 @@ export function AdminPaymentsPage() {
     setBusy(true);
     setError(null);
     setMessage('');
+    let successMessage = '';
+    let paymentToRefresh = selected;
     try {
       if (action.kind === 'full') {
         if (!window.confirm(`Confirmá el reembolso total de ${money(Number(selected.amount) - Number(selected.refundedAmount || 0))}. Mercado Pago puede tardar en confirmar el resultado.`)) return;
         const result = await api.refundPayment(selected.id, reason);
-        setMessage(`Solicitud de reembolso: ${refundLabels[result.status] || result.status}.`);
+        successMessage = `Solicitud de reembolso: ${refundLabels[result.status] || result.status}.`;
       } else if (action.kind === 'items') {
         const items = Object.entries(quantities)
           .filter(([, quantity]) => Number(quantity) > 0)
@@ -154,13 +159,18 @@ export function AdminPaymentsPage() {
           reason,
           items,
         });
-        setMessage(`Solicitud de reembolso parcial: ${refundLabels[result.status] || result.status}.`);
+        successMessage = `Solicitud de reembolso parcial: ${refundLabels[result.status] || result.status}.`;
+      } else if (action.kind === 'continue') {
+        paymentToRefresh = await api.continueLatePayment(selected.id, reason);
+        successMessage = 'Compra continuada. Se volvió a reservar el stock y quedó pendiente de preparación.';
       } else {
         const result = await api.retryPaymentRefund(selected.id, action.attemptId, reason);
-        setMessage(`Nuevo intento de reembolso: ${refundLabels[result.status] || result.status}.`);
+        successMessage = `Nuevo intento de reembolso: ${refundLabels[result.status] || result.status}.`;
       }
       setAction(null);
-      await selectPayment(selected, order?.idOrder || selected.orderId);
+      await selectPayment(paymentToRefresh, order?.idOrder || selected.orderId);
+      setMessage(successMessage);
+      if (mode === 'review') await loadReview();
     } catch (problem) { setError(problem); }
     finally { setBusy(false); }
   }
@@ -189,6 +199,11 @@ export function AdminPaymentsPage() {
   const refundableProviderState = selected && ['approved', 'charged_back'].includes(selected.providerStatus);
   const eligibleReview = selected && ['NONE', 'LATE_APPROVAL', 'DUPLICATE_PAYMENT', 'PARTIAL_REFUND'].includes(selected.reviewReason);
   const refundCanStart = hasRemaining && refundableProviderState && eligibleReview && (!refund || refund.status === 'CONFIRMED');
+  const canContinueLatePayment = selected?.reviewReason === 'LATE_APPROVAL'
+    && selected.providerStatus === 'approved'
+    && order?.orderStatus === 'EXPIRED'
+    && order?.paymentStatus === 'REVIEW'
+    && refunds.length === 0;
   const reviewRows = review?.content || [];
   const displayPayments = mode === 'review' ? reviewRows : (orderPayments || []);
 
@@ -238,6 +253,7 @@ export function AdminPaymentsPage() {
       </section>}
 
       <div className="admin-actions admin-payment-actions">
+        {canContinueLatePayment && <button className="button button-small" disabled={busy} onClick={() => setAction({ kind: 'continue', title: 'Continuar compra pagada' })}>Continuar compra</button>}
         {refundCanStart && <><button className="button button-small" disabled={busy} onClick={() => setAction({ kind: 'full', title: 'Reembolso total' })}>Reembolsar saldo disponible</button>{order?.itemsOrder?.length > 0 && <button className="button button-outline button-small" disabled={busy} onClick={() => setAction({ kind: 'items', title: 'Reembolso por artículos' })}>Reembolso parcial por artículos</button>}</>}
         {refund?.status === 'REJECTED' && refund.currentAttemptId && <button className="button button-small" disabled={busy} onClick={() => setAction({ kind: 'retry', title: 'Reintentar reembolso', attemptId: refund.currentAttemptId })}>Reintentar rechazo verificado</button>}
         {order && <Link className="button button-outline button-small" to={`/admin/pedidos/${order.idOrder}`}>Abrir pedido</Link>}
@@ -245,6 +261,7 @@ export function AdminPaymentsPage() {
       {!refundCanStart && hasRemaining && <p className="admin-inline-note">El backend no habilita un nuevo reembolso para el estado o la observación actual. No fuerces el cambio manualmente; revisá el caso antes de actuar.</p>}
 
       {action && <form className="admin-payment-action-form" onSubmit={submitAction}><div className="admin-panel-heading"><h3>{action.title}</h3><button className="text-button" type="button" onClick={() => setAction(null)}>Cerrar</button></div>
+        {action.kind === 'continue' && <p className="admin-inline-note">Se consultará el estado actual en Mercado Pago. Si sigue aprobado y hay stock para todos los productos físicos, el pedido volverá a PENDING y quedará pendiente de preparación. Si no alcanza el stock, seguirá vencido y deberá resolverse mediante reembolso.</p>}
         {action.kind === 'items' && order?.itemsOrder?.map((item) => {
           const available = Math.max(0, item.amountOrderItem - item.refundRequestedQuantity);
           return <div className="admin-refund-line" key={item.idOrderItem}><div><strong>{item.productName}</strong><small>#{item.idOrderItem} · {available} unidades reembolsables · {money(item.priceOrderItem)} por unidad</small></div><Field label="Cantidad" name={`quantity-${item.idOrderItem}`} type="number" min="0" max={available} step="1" value={quantities[item.idOrderItem] || ''} onChange={(event) => setQuantities((current) => ({ ...current, [item.idOrderItem]: event.target.value }))} /></div>;

@@ -1,5 +1,6 @@
 package com.api.crud.services;
 
+import com.api.crud.DTO.PaymentAdminResponseDTO;
 import com.api.crud.DTO.PaymentResponseDTO;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
@@ -18,8 +19,10 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 
 // decide cómo un pago verificado afecta a la orden.
 @Service
@@ -101,6 +104,119 @@ public class PaymentConfirmationService {
                 payments.getCheckoutByOrderId(order.getIdOrder())
                         .orElseThrow(ResourceNotFoundException::new);
         return applyLocked(remote, order, checkout);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PaymentAdminResponseDTO continueLateApproval(
+            VerifiedOrder remote, Long paymentId, Long actorUserId, String reason) {
+        if (reason == null || reason.isBlank() || reason.trim().length() > 500) {
+            throw new InvalidRequestException("Indica un motivo de hasta 500 caracteres");
+        }
+
+        Payment payment = payments.getById(paymentId).orElseThrow(ResourceNotFoundException::new);
+        Order order = workflow.lockOrder(payment.getCheckout().getOrder().getIdOrder());
+        payments.refreshPayment(payment);
+
+        VerifiedPayment verified =
+                remote.payments().stream()
+                        .filter(candidate -> candidate.id().equals(payment.getProviderPaymentId()))
+                        .findFirst()
+                        .orElseThrow(
+                                () ->
+                                        new BusinessConflictException(
+                                                "Mercado Pago ya no informa este pago"));
+        if (payment.getReviewReason() != PaymentReviewReason.LATE_APPROVAL
+                || order.getPaymentStatus() != PaymentStatus.REVIEW
+                || order.getOrderStatus() != OrderStatus.EXPIRED
+                || (order.getProviderPaymentId() != null
+                        && !verified.id().equals(order.getProviderPaymentId()))
+                || !"approved".equals(verified.status())
+                || verified.refundedAmount().signum() != 0
+                || payment.getRefundedAmount().signum() != 0
+                || (verified.chargebackCaseIds() != null
+                        && !verified.chargebackCaseIds().isEmpty())
+                || (remote.unsettledRefundPaymentIds() != null
+                        && remote.unsettledRefundPaymentIds()
+                                .contains(payment.getProviderPaymentId()))) {
+            throw new BusinessConflictException(
+                    "El pago ya no cumple las condiciones para continuar la compra");
+        }
+        long outstandingApprovals =
+                remote.payments().stream()
+                        .filter(
+                                candidate ->
+                                        "approved".equals(candidate.status())
+                                                && candidate.refundedAmount().signum() == 0)
+                        .count();
+        if (outstandingApprovals != 1) {
+            throw new BusinessConflictException(
+                    "La orden tiene más de un pago aprobado; resuelve primero el posible duplicado");
+        }
+        if (!refunds.getAllByPaymentId(paymentId).isEmpty()) {
+            throw new BusinessConflictException(
+                    "La compra tiene un reembolso iniciado; continúa por el flujo de reembolso");
+        }
+        PaymentReviewReason issue = approvalIssue(verified);
+        if (issue != PaymentReviewReason.NONE) {
+            throw new BusinessConflictException(
+                    "Mercado Pago no confirma un pago apto para continuar la compra");
+        }
+        if (order.isStockDeducted()
+                || order.getItemsOrder() == null
+                || order.getItemsOrder().isEmpty()) {
+            throw new BusinessConflictException("No se puede volver a reservar esta compra");
+        }
+
+        Map<Long, Long> physicalQuantities = new TreeMap<>();
+        for (OrderItem item : order.getItemsOrder()) {
+            if (item.getFulfillmentQuantity() <= 0) continue;
+            Product product = item.getProductOrderItem();
+            if (product instanceof ProductPhysical) {
+                physicalQuantities.merge(
+                        product.getIdProduct(), (long) item.getFulfillmentQuantity(), Long::sum);
+            } else if (product instanceof ProductDigital
+                    && (item.getDigitalDownloadLink() == null
+                            || item.getDigitalDownloadLink().isBlank())) {
+                throw new BusinessConflictException(
+                        "Falta el contenido digital histórico de un artículo de la compra");
+            }
+        }
+        Map<Long, ProductPhysical> lockedPhysicalProducts = new TreeMap<>();
+        for (Map.Entry<Long, Long> entry : physicalQuantities.entrySet()) {
+            Product locked = workflow.lockProduct(entry.getKey());
+            if (!(locked instanceof ProductPhysical physical)
+                    || physical.getStockProduct() == null
+                    || entry.getValue() > Integer.MAX_VALUE
+                    || physical.getStockProduct() < entry.getValue()) {
+                throw new BusinessConflictException(
+                        "No hay stock suficiente para continuar el pedido; resuelve el pago mediante reembolso");
+            }
+            lockedPhysicalProducts.put(entry.getKey(), physical);
+        }
+        physicalQuantities.forEach(
+                (productId, quantity) -> {
+                    ProductPhysical product = lockedPhysicalProducts.get(productId);
+                    product.setStockProduct((int) (product.getStockProduct() - quantity));
+                });
+
+        order.setStockDeducted(true);
+        order.setOrderStatus(OrderStatus.PENDING);
+        order.setPaymentStatus(PaymentStatus.PAID);
+        order.setProviderPaymentId(verified.id());
+        payment.setAcceptedAt(verified.approvedAt());
+        payment.setReviewReason(PaymentReviewReason.NONE);
+        deliveries.restorePaidOrderAccess(order);
+
+        OrderChangeAudit audit = new OrderChangeAudit();
+        audit.setOrderId(order.getIdOrder());
+        audit.setAction("LATE_PAYMENT_CONTINUED");
+        audit.setPreviousValue("EXPIRED/REVIEW");
+        audit.setNewValue("PENDING/PAID");
+        audit.setActorUserId(actorUserId);
+        audit.setReason(reason.trim());
+        audit.setCreatedAt(LocalDateTime.now());
+        workflow.saveAudit(audit);
+        return mapper.map(payment, PaymentAdminResponseDTO.class);
     }
 
     private PaymentResponseDTO applyLocked(
@@ -290,7 +406,10 @@ public class PaymentConfirmationService {
             payment.setReviewReason(PaymentReviewReason.LATE_APPROVAL);
             // Release an overdue, still-unpaid reservation before flagging the money for review.
             orders.expireReservedOrder(order);
-            if (order.getProviderPaymentId() == null) hold(order);
+            if (order.getProviderPaymentId() == null) {
+                order.setProviderPaymentId(remote.id());
+                hold(order);
+            }
             return;
         }
         order.setProviderPaymentId(remote.id());

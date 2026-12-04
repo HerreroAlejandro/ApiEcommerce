@@ -28,6 +28,18 @@ public class PaymentDaoImp implements PaymentDao {
     }
 
     @Override
+    public Optional<String> getProviderOrderIdByPaymentId(Long paymentId) {
+        return entityManager
+                .createQuery(
+                        "SELECT c.providerOrderId FROM Payment p JOIN p.checkout c WHERE p.id = :id AND c.providerOrderId IS NOT NULL",
+                        String.class)
+                .setParameter("id", paymentId)
+                .getResultList()
+                .stream()
+                .findFirst();
+    }
+
+    @Override
     public void refreshPayment(Payment payment) {
         entityManager.refresh(payment);
     }

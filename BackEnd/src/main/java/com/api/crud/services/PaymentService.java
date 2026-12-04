@@ -112,6 +112,22 @@ public class PaymentService {
         return reconciled == null ? result : reconciled;
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public PaymentAdminResponseDTO continueLatePayment(
+            String email, Long paymentId, String reason) {
+        UserModel actor = user(email);
+        if (!actor.getRoleNames().contains("ADMIN")) throw new ForbiddenOperationException();
+        String providerOrderId =
+                payments.getProviderOrderIdByPaymentId(paymentId)
+                        .orElseThrow(ResourceNotFoundException::new);
+        var remote = client.getOrder(providerOrderId);
+        if (confirmations.applyOrder(remote) == null) {
+            throw new ResourceNotFoundException("El pago no pertenece a una orden de esta API");
+        }
+        return confirmations.continueLateApproval(
+                remote, paymentId, actor.getId(), reason);
+    }
+
     @Transactional(readOnly = true)
     public Page<PaymentAdminResponseDTO> getReviewPayments(String email, Pageable pageable) {
         staff(email);

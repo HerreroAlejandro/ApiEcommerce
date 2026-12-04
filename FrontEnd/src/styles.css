@@ -1716,6 +1716,16 @@ svg {
   display: grid;
   gap: 10px;
 }
+.admin-payment-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 10px;
+}
+.admin-payment-order-link {
+  align-self: center;
+  white-space: nowrap;
+}
 .admin-payment-card {
   width: 100%;
   display: grid;
@@ -2542,6 +2552,12 @@ address {
   }
   .admin-payment-card {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .admin-payment-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-payment-order-link {
+    justify-self: start;
   }
   .admin-payment-card > small {
     grid-column: 1 / -1;

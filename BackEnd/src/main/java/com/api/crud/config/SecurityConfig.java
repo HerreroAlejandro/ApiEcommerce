@@ -75,6 +75,10 @@ public class SecurityConfig {
                                                 "/admin/payments/*/refund",
                                                 "/admin/payments/*/refund/**")
                                         .hasAuthority("ADMIN")
+                                        .requestMatchers(
+                                                HttpMethod.POST,
+                                                "/admin/payments/*/late-approval/continue")
+                                        .hasAuthority("ADMIN")
                                         .requestMatchers(HttpMethod.GET, "/admin/payments/**")
                                         .hasAnyAuthority("ADMIN", "SUPPORT")
                                         .requestMatchers("/admin/digital-deliveries/**")

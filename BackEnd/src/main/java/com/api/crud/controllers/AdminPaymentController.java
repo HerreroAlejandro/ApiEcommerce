@@ -138,6 +138,16 @@ public class AdminPaymentController {
                 payments.getReviewPayments(authentication.getName(), PageRequest.of(page, size)));
     }
 
+    @PostMapping("/payments/{paymentId}/late-approval/continue")
+    public ResponseEntity<PaymentAdminResponseDTO> continueLatePayment(
+            Authentication authentication,
+            @PathVariable @Positive Long paymentId,
+            @Valid @RequestBody ChangeReasonRequestDTO request) {
+        return ResponseEntity.ok(
+                payments.continueLatePayment(
+                        authentication.getName(), paymentId, request.getReason()));
+    }
+
     // consulta las operaciones de una orden.
     @GetMapping("/orders/{orderId}/payments")
     public ResponseEntity<List<PaymentResponseDTO>> getPayments(

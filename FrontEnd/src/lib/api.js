@@ -135,6 +135,11 @@ export const api = {
       method: 'POST',
       body: { previousAttemptId, reason },
     }),
+  continueLatePayment: (paymentId, reason) =>
+    request(`/admin/payments/${encodeURIComponent(paymentId)}/late-approval/continue`, {
+      method: 'POST',
+      body: { reason },
+    }),
   synchronizePaymentOrder: (providerOrderId) =>
     request(`/admin/payment-checkouts/${encodeURIComponent(providerOrderId)}/sync`, { method: 'POST' }),
   adminChargebacks: (resolution = '', page = 0, size = 20, signal) =>

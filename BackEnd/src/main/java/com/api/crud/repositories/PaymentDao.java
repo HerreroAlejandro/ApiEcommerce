@@ -13,6 +13,8 @@ public interface PaymentDao {
 
     Optional<Payment> getById(Long paymentId);
 
+    Optional<String> getProviderOrderIdByPaymentId(Long paymentId);
+
     void refreshPayment(Payment payment);
 
     Optional<PaymentCheckout> getCheckoutByOrderId(Long orderId);
