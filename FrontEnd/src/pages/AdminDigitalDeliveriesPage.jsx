@@ -43,14 +43,18 @@ export function AdminDigitalDeliveriesPage() {
 
   async function reopen(event) {
     event.preventDefault();
-    if (!selected || !window.confirm('Esto vuelve a habilitar un intento de descarga para el cliente. ¿Querés continuar?')) return;
+    if (!selected) return;
+    const confirming = selected.confirming;
+    if (!confirming && !window.confirm('Esto vuelve a habilitar un intento de descarga para el cliente. ¿Querés continuar?')) return;
     const reason = new FormData(event.currentTarget).get('reason').trim();
     setBusy(true);
     setError(null);
     setMessage('');
     try {
-      await api.reopenDigitalDelivery(selected.id, reason);
-      const success = `Se rehabilitó la descarga de ${selected.productName}. El cliente tendrá otro intento.`;
+      if (confirming) await api.confirmDigitalDelivery(selected.id, reason);
+      else await api.reopenDigitalDelivery(selected.id, reason);
+      const success = confirming ? 'Se registró la entrega confirmada por el cliente.'
+        : `Se rehabilitó la descarga de ${selected.productName}. El cliente tendrá otro intento.`;
       setSelected(null);
       await load(order.idOrder);
       setMessage(success);
@@ -84,13 +88,16 @@ export function AdminDigitalDeliveriesPage() {
         <div className="admin-digital-main"><span className={`admin-status ${delivery.status === 'AVAILABLE' ? 'is-active' : ''}`}>{deliveryLabels[delivery.status] || delivery.status}</span><h2>{delivery.productName}</h2><span>Entrega #{delivery.id} · artículo #{delivery.orderItemId}</span></div>
         <dl className="admin-digital-data"><div><dt>Habilitada</dt><dd>{when(delivery.enabledAt)}</dd></div><div><dt>Intento más reciente</dt><dd>{when(delivery.attemptedAt)}</dd></div><div><dt>Revocada</dt><dd>{when(delivery.revokedAt)}</dd></div><div><dt>Intentos realizados</dt><dd>{delivery.attemptCount}</dd></div></dl>
         {delivery.status !== 'REVOKED' && (delivery.expired || delivery.status === 'USED') && canRestore && <button className="button button-outline button-small" disabled={busy} onClick={() => setSelected(delivery)}>Rehabilitar descarga</button>}
+        {canRestore && delivery.status !== 'REVOKED' && delivery.attemptedAt && !delivery.firstDownloadedAt && (
+          <button className="button button-outline button-small" disabled={busy} onClick={() => setSelected({ ...delivery, confirming: true })}>Registrar entrega</button>
+        )}
       </article>)}</div> : <div className="panel admin-empty"><h2>No hay entregas digitales</h2><p className="muted">La orden no contiene descargas digitales habilitadas.</p></div>}
     </>}
 
     {selected && <div className="admin-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}><section className="panel admin-digital-modal" role="dialog" aria-modal="true" aria-labelledby="reopen-title">
-      <div className="admin-panel-heading"><div><span className="eyebrow">Entrega #{selected.id}</span><h2 id="reopen-title">Rehabilitar descarga</h2></div><button className="text-button" onClick={() => setSelected(null)}>Cerrar</button></div>
-      <p>Se habilitará otro intento para <strong>{selected.productName}</strong>. La acción quedará registrada en el historial del pedido.</p>
-      <form className="form-stack" onSubmit={reopen}><Field label="Motivo (obligatorio)" name="reason" required minLength={3} maxLength={500} autoFocus /><div className="admin-actions"><button className="button button-small" disabled={busy}>{busy ? 'Guardando…' : 'Confirmar rehabilitación'}</button><button className="button button-outline button-small" type="button" onClick={() => setSelected(null)}>Cancelar</button></div></form>
+      <div className="admin-panel-heading"><div><span className="eyebrow">Entrega #{selected.id}</span><h2 id="reopen-title">{selected.confirming ? 'Registrar entrega' : 'Rehabilitar descarga'}</h2></div><button className="text-button" onClick={() => setSelected(null)}>Cerrar</button></div>
+      <p>{selected.confirming ? 'Confirmá solo si el cliente indicó que recibió el archivo.' : 'Se habilitará otro intento de descarga.'} <strong>{selected.productName}</strong>. La acción quedará registrada en el historial del pedido.</p>
+      <form className="form-stack" onSubmit={reopen}><Field label="Motivo (obligatorio)" name="reason" required minLength={3} maxLength={500} autoFocus /><div className="admin-actions"><button className="button button-small" disabled={busy}>{busy ? 'Guardando…' : 'Confirmar'}</button><button className="button button-outline button-small" type="button" onClick={() => setSelected(null)}>Cancelar</button></div></form>
     </section></div>}
   </div>;
 }

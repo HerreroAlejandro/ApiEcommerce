@@ -20,6 +20,10 @@ public class OrderAdminDetailDTO {
 
     @Getter
     @Setter
+    private boolean paymentVerificationAvailable;
+
+    @Getter
+    @Setter
     private SalesChannel salesChannel;
 
     @Getter

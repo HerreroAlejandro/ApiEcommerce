@@ -142,6 +142,8 @@ export const api = {
     }),
   synchronizePaymentOrder: (providerOrderId) =>
     request(`/admin/payment-checkouts/${encodeURIComponent(providerOrderId)}/sync`, { method: 'POST' }),
+  verifyOrderPayment: (orderId) =>
+    request(`/admin/orders/${encodeURIComponent(orderId)}/payments/sync`, { method: 'POST' }),
   adminChargebacks: (resolution = '', page = 0, size = 20, signal) =>
     request(`/admin/chargebacks?${query({ resolution, page, size })}`, { signal }),
   adminChargeback: (id, signal) =>
@@ -164,6 +166,8 @@ export const api = {
     request(`/admin/digital-deliveries/order/${encodeURIComponent(orderId)}`, { signal }),
   reopenDigitalDelivery: (deliveryId, reason) =>
     request(`/admin/digital-deliveries/${encodeURIComponent(deliveryId)}/reopen`, { method: 'POST', body: { reason } }),
+  confirmDigitalDelivery: (deliveryId, reason) =>
+    request(`/admin/digital-deliveries/${encodeURIComponent(deliveryId)}/confirm`, { method: 'POST', body: { reason } }),
   adminCarts: (filters = {}, signal) =>
     request(`/admin/cart/getCarts?${query(filters)}`, { signal }),
   adminCart: (id, signal) =>

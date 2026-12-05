@@ -149,6 +149,13 @@ public class AdminPaymentController {
     }
 
     // consulta las operaciones de una orden.
+    @PostMapping("/orders/{orderId}/payments/sync")
+    public ResponseEntity<Void> synchronizeByOrderId(
+            Authentication authentication, @PathVariable @Positive Long orderId) {
+        payments.synchronizeByOrderId(authentication.getName(), orderId);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/orders/{orderId}/payments")
     public ResponseEntity<List<PaymentResponseDTO>> getPayments(
             Authentication authentication, @PathVariable @Positive Long orderId) {

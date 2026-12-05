@@ -67,6 +67,18 @@ public class DigitalDeliveryController {
             }
             throw failure;
         }
-        deliveries.completeDownload(authentication.getName(), id);
+        try {
+            deliveries.completeDownload(authentication.getName(), id);
+        } catch (org.springframework.dao.DataAccessException
+                | org.springframework.transaction.TransactionException
+                | jakarta.persistence.PersistenceException firstFailure) {
+            try {
+                deliveries.completeDownload(authentication.getName(), id);
+            } catch (RuntimeException retryFailure) {
+                org.slf4j.LoggerFactory.getLogger(DigitalDeliveryController.class).error(
+                        "Descarga enviada sin confirmacion registrada: pedido={}, articulo={}, entrega={}",
+                        grant.orderId(), grant.orderItemId(), grant.deliveryId(), retryFailure);
+            }
+        }
     }
 }

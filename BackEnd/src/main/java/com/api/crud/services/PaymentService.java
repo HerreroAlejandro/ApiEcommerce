@@ -102,6 +102,16 @@ public class PaymentService {
                 .toList();
     }
 
+    public void synchronizeByOrderId(String email, Long orderId) {
+        if (!user(email).getRoleNames().contains("ADMIN")) throw new ForbiddenOperationException();
+        String providerOrderId = payments.getCheckoutByOrderId(orderId)
+                .map(checkout -> checkout.getProviderOrderId())
+                .filter(id -> !id.isBlank())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "El pedido no tiene una orden de Mercado Pago asociada"));
+        synchronize(email, providerOrderId);
+    }
+
     public List<PaymentAdminResponseDTO> synchronize(String email, String providerOrderId) {
         if (!user(email).getRoleNames().contains("ADMIN")) throw new ForbiddenOperationException();
         List<PaymentResponseDTO> result = confirmations.applyOrder(client.getOrder(providerOrderId));

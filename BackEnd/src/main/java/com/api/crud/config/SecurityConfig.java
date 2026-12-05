@@ -89,7 +89,8 @@ public class SecurityConfig {
                                         .hasAnyAuthority("ADMIN", "SUPPORT")
                                         .requestMatchers("/admin/cart-items/**")
                                         .hasAnyAuthority("ADMIN", "SUPPORT")
-                                        .requestMatchers("/admin/orders/*/payment-status")
+                                        .requestMatchers("/admin/orders/*/payment-status",
+                                                "/admin/orders/*/payments/sync")
                                         .hasAuthority("ADMIN")
                                         .requestMatchers(
                                                 HttpMethod.GET,

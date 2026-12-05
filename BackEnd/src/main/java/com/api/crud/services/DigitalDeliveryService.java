@@ -246,7 +246,9 @@ public class DigitalDeliveryService {
                 "AVAILABLE",
                 delivery.getStatus().name(),
                 "Inicio de una descarga autorizada");
-        return new DownloadGrant(delivery.getId(), delivery.getSourceUrl());
+        var item = delivery.getOrderItem();
+        return new DownloadGrant(delivery.getId(), delivery.getSourceUrl(),
+                item.getOrder().getIdOrder(), item.getIdOrderItem());
     }
 
     @Transactional
@@ -288,6 +290,23 @@ public class DigitalDeliveryService {
                 || !Objects.equals(order.getUserOrder().getId(), buyer.getId())) {
             throw new ResourceNotFoundException();
         }
+        registerCompletion(order, delivery, buyer);
+    }
+
+    @Transactional
+    public void confirmDelivery(String email, Long id, String reason) {
+        if (reason == null || reason.isBlank() || reason.length() > 500)
+            throw new InvalidRequestException("Debe indicar un motivo de hasta 500 caracteres");
+        DigitalDelivery delivery = lockDelivery(email, id, true);
+        if (delivery.getStatus() == DigitalDeliveryStatus.REVOKED || delivery.getAttemptedAt() == null)
+            throw new BusinessConflictException("La entrega requiere un intento previo y acceso vigente");
+        if (delivery.getFirstDownloadedAt() != null) return;
+        UserModel actor = user(email);
+        audit(delivery, actor, "DIGITAL_DELIVERY_CONFIRMED", "UNCONFIRMED", "CONFIRMED", reason.trim());
+        registerCompletion(delivery.getOrderItem().getOrder(), delivery, actor);
+    }
+
+    private void registerCompletion(Order order, DigitalDelivery delivery, UserModel actor) {
         if (delivery.getFirstDownloadedAt() == null) {
             delivery.setFirstDownloadedAt(LocalDateTime.now());
         }
@@ -312,8 +331,8 @@ public class DigitalDeliveryService {
 
         String previous = order.getOrderStatus().name();
         order.setOrderStatus(OrderStatus.DELIVERED);
-        audit(delivery, buyer, "DIGITAL_ORDER_DELIVERED", previous, "DELIVERED",
-                "Se completo al menos una descarga de cada producto digital del pedido");
+        audit(delivery, actor, "DIGITAL_ORDER_DELIVERED", previous, "DELIVERED",
+                "Se registro la entrega de cada producto digital del pedido");
     }
 
     private int limit(DigitalDelivery delivery) {
@@ -390,5 +409,9 @@ public class DigitalDeliveryService {
         }
     }
 
-    public record DownloadGrant(Long deliveryId, String sourceUrl) {}
+    public record DownloadGrant(Long deliveryId, String sourceUrl, Long orderId, Long orderItemId) {
+        public DownloadGrant(Long deliveryId, String sourceUrl) {
+            this(deliveryId, sourceUrl, null, null);
+        }
+    }
 }

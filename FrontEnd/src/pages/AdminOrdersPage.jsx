@@ -167,6 +167,22 @@ export function AdminOrderPage() {
     return () => { active = false; };
   }, [id, order]);
 
+  async function verifyPayment() {
+    setBusy(true);
+    setError(null);
+    setMessage('');
+    try {
+      await api.verifyOrderPayment(id);
+      const updated = await api.adminOrder(id);
+      setOrder(updated);
+      setMessage(`Pago verificado. Estado actual: ${paymentLabels[updated.paymentStatus] || updated.paymentStatus}.`);
+    } catch (problem) {
+      setError(problem);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function loadHistory(nextPage = 0) {
     setBusy(true);
     setError(null);
@@ -214,9 +230,11 @@ export function AdminOrderPage() {
   const shipping = order.deliveryMethod === 'SHIPPING';
   const canCancel = ['PENDING', 'CONFIRMED'].includes(order.orderStatus) && ['PENDING', 'FAILED', 'REFUNDED'].includes(order.paymentStatus);
   let canCancelAsOperator = false;
+  let canVerifyPayment = false;
   try {
     const payload = token && JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
     canCancelAsOperator = payload?.roles?.some((role) => ['ADMIN', 'SUPPORT'].includes(role)) || false;
+    canVerifyPayment = payload?.roles?.includes('ADMIN') || false;
   } catch {
     canCancelAsOperator = false;
   }
@@ -244,9 +262,12 @@ export function AdminOrderPage() {
             <div className="admin-panel-heading"><div><span className="eyebrow">Estado</span><h2>Situación del pedido</h2></div></div>
             <div className="admin-order-statuses"><Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} /><Status value={order.paymentStatus} labels={paymentLabels} /></div>
             <div className="admin-actions admin-order-controls">
+              {canVerifyPayment && order.paymentVerificationAvailable && (
+                <button type="button" className="button button-outline button-small" disabled={busy} onClick={verifyPayment}>Verificar pago con Mercado Pago</button>
+              )}
               {!order.shipmentReturned && nextStatus && <button className="button button-small" disabled={busy} onClick={() => setForm({ kind: 'status', status: nextStatus, title: `Marcar como ${orderLabels[nextStatus]?.toLowerCase()}` })}>{orderLabels[nextStatus]}</button>}
               {canCancel && canCancelAsOperator && <button className="button button-outline button-small danger" disabled={busy} onClick={() => setForm({ kind: 'cancel', title: 'Cancelar pedido' })}>Cancelar pedido</button>}
-              {shipping && paid && ['CONFIRMED', 'SHIPPED'].includes(order.orderStatus) && <button className="button button-outline button-small" disabled={busy} onClick={() => setForm({ kind: 'shipment', title: 'Seguimiento del envío' })}>{tracking ? 'Actualizar seguimiento' : 'Cargar seguimiento'}</button>}
+              {!order.shipmentReturned && shipping && paid && ['CONFIRMED', 'SHIPPED'].includes(order.orderStatus) && <button className="button button-outline button-small" disabled={busy} onClick={() => setForm({ kind: 'shipment', title: 'Seguimiento del envío' })}>{tracking ? 'Actualizar seguimiento' : 'Cargar seguimiento'}</button>}
               <button className="button button-outline button-small" disabled={busy} onClick={() => loadHistory()}>Historial</button>
             </div>
             {order.paymentStatus === 'REVIEW' && <p className="admin-inline-note">El pago está en revisión. El backend impide avanzar o cancelar el pedido mientras se resuelve.</p>}

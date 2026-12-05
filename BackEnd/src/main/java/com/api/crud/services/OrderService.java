@@ -38,9 +38,6 @@ public class OrderService {
 
     private final PaymentDao payments;
 
-    @org.springframework.beans.factory.annotation.Autowired
-    private PhysicalReturnDao physicalReturns;
-
     @Value("${orders.expiration.reservation-minutes:30}")
     private long reservationMinutes = 30;
 
@@ -158,6 +155,7 @@ public class OrderService {
             throw new ForbiddenOperationException();
         }
         Order order = workflow.lockOrder(id);
+        if (shipmentReturned(order)) throw conflict("El envio ya fue devuelto");
         if (order.getDeliveryMethod() != DeliveryMethod.SHIPPING
                 || (order.getPaymentStatus() != PaymentStatus.PAID
                         && order.getPaymentStatus() != PaymentStatus.PARTIALLY_REFUNDED)
@@ -225,6 +223,13 @@ public class OrderService {
                         .orElseThrow(() -> new ResourceNotFoundException("Orden no encontrada"));
         var dto = mapper.map(order, OrderAdminDetailDTO.class);
         dto.setShipmentReturned(shipmentReturned(order));
+        dto.setPaymentVerificationAvailable(
+                Set.of(PaymentStatus.PENDING, PaymentStatus.FAILED, PaymentStatus.REVIEW)
+                        .contains(order.getPaymentStatus())
+                        && payments.getCheckoutByOrderId(id)
+                                .map(checkout -> checkout.getProviderOrderId())
+                                .filter(providerId -> !providerId.isBlank())
+                                .isPresent());
         return dto;
     }
 
@@ -244,19 +249,7 @@ public class OrderService {
         if (order.getDeliveryMethod() != DeliveryMethod.SHIPPING
                 || !Set.of(OrderStatus.SHIPPED, OrderStatus.DELIVERED).contains(order.getOrderStatus()))
             return false;
-        var receipt = physicalReturns.getByOrderId(order.getIdOrder()).orElse(null);
-        if (receipt == null || receipt.getStatus() != PhysicalReturnStatus.RECEIVED) return false;
-        var physical = order.getItemsOrder().stream()
-                .filter(item -> item.getProductOrderItem() instanceof ProductPhysical)
-                .filter(item -> item.getFulfillmentQuantity() > 0)
-                .toList();
-        boolean mixed = order.getItemsOrder().stream()
-                .anyMatch(item -> item.getProductOrderItem() instanceof ProductDigital
-                        && item.getFulfillmentQuantity() > 0);
-        return mixed && !physical.isEmpty() && physical.stream().allMatch(item ->
-                receipt.getItems().stream().anyMatch(line ->
-                        Objects.equals(line.getOrderItemId(), item.getIdOrderItem())
-                                && line.getReceivedQuantity() >= item.getFulfillmentQuantity()));
+        return workflow.isShipmentReturned(order.getIdOrder());
     }
 
     private void audit(
@@ -470,6 +463,7 @@ public class OrderService {
             throw new ForbiddenOperationException();
         }
         Order order = workflow.lockOrder(id);
+        if (shipmentReturned(order)) throw conflict("El envio ya fue devuelto");
         if (status == OrderStatus.CANCELED) {
             cancel(order, actor, motive);
             return;

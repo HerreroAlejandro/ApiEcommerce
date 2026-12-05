@@ -10,6 +10,8 @@ import java.util.*;
 
 public interface OrderWorkflowDao {
 
+    boolean isShipmentReturned(Long orderId);
+
     void lockUser(Long id);
 
     long getActivePendingOrderCount(Long userId, LocalDateTime now, LocalDateTime legacyCutoff);

@@ -202,6 +202,34 @@ public class OrderWorkflowDaoImp implements OrderWorkflowDao {
                 count.getSingleResult());
     }
 
+    private static final String RETURNED_SHIPMENT = """
+            o.deliveryMethod = com.api.crud.models.enums.DeliveryMethod.SHIPPING
+            AND EXISTS (SELECT d.idOrderItem FROM OrderItem d JOIN d.productOrderItem dp
+                        WHERE d.order = o AND TYPE(dp) = ProductDigital
+                        AND d.amountOrderItem > d.canceledQuantity)
+            AND EXISTS (SELECT i.idOrderItem FROM OrderItem i JOIN i.productOrderItem p
+                        WHERE i.order = o AND TYPE(p) = ProductPhysical
+                        AND i.amountOrderItem > i.canceledQuantity)
+            AND EXISTS (SELECT r.id FROM PhysicalReturn r WHERE r.order = o
+                        AND r.status = com.api.crud.models.enums.PhysicalReturnStatus.RECEIVED
+                        AND NOT EXISTS (
+                            SELECT i.idOrderItem FROM OrderItem i JOIN i.productOrderItem p
+                            WHERE i.order = o AND TYPE(p) = ProductPhysical
+                            AND i.amountOrderItem > i.canceledQuantity
+                            AND NOT EXISTS (SELECT 1 FROM PhysicalReturn receipt JOIN receipt.items line
+                                            WHERE receipt = r AND line.orderItemId = i.idOrderItem
+                                            AND line.receivedQuantity >= i.amountOrderItem - i.canceledQuantity)))
+            """;
+
+    @Override
+    public boolean isShipmentReturned(Long orderId) {
+        return !entityManager.createQuery(
+                        "SELECT o.idOrder FROM Order o WHERE o.idOrder = :id AND " + RETURNED_SHIPMENT,
+                        Long.class)
+                .setParameter("id", orderId)
+                .getResultList().isEmpty();
+    }
+
     @Override
     public Page<Order> getOperationalQueue(boolean includePaymentReview, Pageable pageable) {
         if (pageable.getPageSize() > 100 || pageable.getOffset() > Integer.MAX_VALUE) {
@@ -219,6 +247,8 @@ public class OrderWorkflowDaoImp implements OrderWorkflowDao {
                         ? " WHERE (o.orderStatus IN :statuses AND o.paymentStatus IN :payments)"
                                 + " OR (o.orderStatus = :expired AND o.paymentStatus = :review)"
                         : " WHERE o.orderStatus IN :statuses AND o.paymentStatus IN :payments";
+        condition = " WHERE (" + condition.substring(" WHERE ".length())
+                + ") AND NOT (o.orderStatus = :shipped AND " + RETURNED_SHIPMENT + ")";
         TypedQuery<Order> query =
                 entityManager.createQuery(
                         "SELECT o FROM Order o" + condition
@@ -232,7 +262,8 @@ public class OrderWorkflowDaoImp implements OrderWorkflowDao {
         List<OrderStatus> statuses =
                 List.of(OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.SHIPPED);
         query.setParameter("statuses", statuses).setParameter("payments", payments);
-        count.setParameter("statuses", statuses).setParameter("payments", payments);
+        count.setParameter("statuses", statuses).setParameter("payments", payments)
+                .setParameter("shipped", OrderStatus.SHIPPED);
         query.setParameter("review", PaymentStatus.REVIEW)
                 .setParameter("expired", OrderStatus.EXPIRED)
                 .setParameter("pending", OrderStatus.PENDING)
