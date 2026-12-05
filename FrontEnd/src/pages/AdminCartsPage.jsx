@@ -14,8 +14,6 @@ export function AdminCartsPage() {
   const [detail, setDetail] = useState(null);
   const [history, setHistory] = useState(null);
   const [historyPage, setHistoryPage] = useState(0);
-  const [lookup, setLookup] = useState({ kind: 'cart', value: '' });
-  const [dateRange, setDateRange] = useState({ start: '', end: '' });
   const [modal, setModal] = useState(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -47,42 +45,6 @@ export function AdminCartsPage() {
     try {
       setDetail(await api.adminCart(id));
     } catch (problem) { setDetail(null); setError(problem); }
-    finally { setLoading(false); }
-  }
-
-  async function searchLookup(event) {
-    event.preventDefault();
-    const value = lookup.value.trim();
-    if (!value) return;
-    setLoading(true);
-    setError(null);
-    setMessage('');
-    setDetail(null);
-    setHistory(null);
-    try {
-      const cart = lookup.kind === 'cart'
-        ? await api.adminCart(value)
-        : lookup.kind === 'user'
-          ? await api.adminCartByUserId(value)
-          : await api.adminCartByUserEmail(value);
-      setDetail(cart);
-    } catch (problem) { setError(problem); }
-    finally { setLoading(false); }
-  }
-
-  async function searchDates(event) {
-    event.preventDefault();
-    if (!dateRange.start || !dateRange.end) return;
-    setLoading(true);
-    setError(null);
-    setDetail(null);
-    setHistory(null);
-    try {
-      const content = await api.adminCartsByDateRange(dateRange.start, dateRange.end);
-      setResults({ content: content || [], totalPages: 1, totalElements: content?.length || 0 });
-      setPage(0);
-      setMessage(`${content?.length || 0} carrito(s) en el rango indicado.`);
-    } catch (problem) { setError(problem); }
     finally { setLoading(false); }
   }
 
@@ -139,21 +101,8 @@ export function AdminCartsPage() {
     <ErrorMessage error={error} />
     <SuccessMessage>{message}</SuccessMessage>
 
-    <section className="panel admin-cart-searches">
-      <form className="admin-cart-lookup" onSubmit={searchLookup}>
-        <label className="field"><span>Buscar por</span><select className="input" value={lookup.kind} onChange={(event) => setLookup({ ...lookup, kind: event.target.value })}><option value="cart">ID de carrito</option><option value="user">ID de usuario</option><option value="email">Correo del usuario</option></select></label>
-        <Field label={lookup.kind === 'email' ? 'Correo' : lookup.kind === 'user' ? 'ID de usuario' : 'ID de carrito'} type={lookup.kind === 'email' ? 'email' : 'number'} min="1" value={lookup.value} onChange={(event) => setLookup({ ...lookup, value: event.target.value })} required />
-        <button className="button button-small" disabled={loading}>Buscar</button>
-      </form>
-      <form className="admin-cart-lookup" onSubmit={searchDates}>
-        <Field label="Desde" type="date" value={dateRange.start} onChange={(event) => setDateRange({ ...dateRange, start: event.target.value })} required />
-        <Field label="Hasta" type="date" value={dateRange.end} onChange={(event) => setDateRange({ ...dateRange, end: event.target.value })} required />
-        <button className="button button-outline button-small" disabled={loading}>Buscar por fecha</button>
-      </form>
-    </section>
-
-    <section className="panel admin-cart-filter-panel">
-      <div className="admin-panel-heading"><div><span className="eyebrow">Listado</span><h2>Filtrar carritos</h2></div><span className="muted">{results.totalElements || 0} resultados</span></div>
+    <details className="panel admin-product-menu">
+      <summary>Filtros · {results.totalElements || 0} resultados</summary>
       <form className="admin-cart-filters" onSubmit={(event) => { event.preventDefault(); loadList(0); }}>
         <Field label="Total mínimo" type="number" min="0" step="0.01" value={filters.minTotal} onChange={(event) => setFilters({ ...filters, minTotal: event.target.value })} />
         <Field label="Total máximo" type="number" min="0" step="0.01" value={filters.maxTotal} onChange={(event) => setFilters({ ...filters, maxTotal: event.target.value })} />
@@ -162,7 +111,7 @@ export function AdminCartsPage() {
         <Field label="Cantidad mínima del producto" type="number" min="1" value={filters.minProductQuantity} onChange={(event) => setFilters({ ...filters, minProductQuantity: event.target.value })} />
         <div className="admin-actions"><button className="button button-small" disabled={loading}>Aplicar filtros</button><button className="button button-outline button-small" type="button" onClick={() => { const clean = { minTotal: '', maxTotal: '', active: '', productId: '', minProductQuantity: '' }; setFilters(clean); loadList(0, clean); }}>Limpiar</button></div>
       </form>
-    </section>
+    </details>
 
     {loading && <Loading>Consultando carritos…</Loading>}
     {!loading && results.content?.length > 0 && <section className="admin-cart-list" aria-label="Resultados de carritos">
@@ -171,7 +120,7 @@ export function AdminCartsPage() {
       </button>)}
       <Pagination page={page} totalPages={results.totalPages || 0} onChange={(next) => loadList(next)} />
     </section>}
-    {!loading && !detail && results.content?.length === 0 && <div className="panel admin-empty"><h2>No se encontraron carritos</h2><p className="muted">Probá otros filtros o una búsqueda por usuario, carrito o fecha.</p></div>}
+    {!loading && !detail && results.content?.length === 0 && <div className="panel admin-empty"><h2>No se encontraron carritos</h2><p className="muted">Ajustá los filtros para ampliar los resultados.</p></div>}
 
     {detail && <section className="panel admin-cart-detail">
       <div className="admin-panel-heading"><div><span className="eyebrow">Carrito #{detail.idCart}</span><h2>{detail.active ? 'Activo' : 'Deshabilitado'}</h2></div><div className="admin-actions">

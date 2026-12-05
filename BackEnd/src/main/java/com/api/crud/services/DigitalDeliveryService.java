@@ -10,7 +10,9 @@ import com.api.crud.repositories.*;
 import jakarta.annotation.PostConstruct;
 
 import org.modelmapper.ModelMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +39,9 @@ public class DigitalDeliveryService {
     private final ModelMapper mapper;
 
     private final DigitalFileGateway files;
+
+    @Autowired
+    private ApplicationEventPublisher events;
 
     private final SecureRandom random = new SecureRandom();
 
@@ -86,7 +91,7 @@ public class DigitalDeliveryService {
                                         && order.getUserOrder().getId() == buyer.getId())
                 .orElseThrow(ResourceNotFoundException::new);
         return deliveries.getByOrderId(orderId).stream()
-                .map(delivery -> mapper.map(delivery, DigitalDeliveryResponseDTO.class))
+                .map(this::describe)
                 .toList();
     }
 
@@ -94,7 +99,7 @@ public class DigitalDeliveryService {
         requireStaff(user(email));
         orders.getOrderById(orderId).orElseThrow(ResourceNotFoundException::new);
         return deliveries.getByOrderId(orderId).stream()
-                .map(delivery -> mapper.map(delivery, DigitalDeliveryResponseDTO.class))
+                .map(this::describe)
                 .toList();
     }
 
@@ -109,6 +114,7 @@ public class DigitalDeliveryService {
     public void enablePaidOrder(Order order) {
         requirePaid(order);
         Set<Long> existing = new HashSet<>();
+        boolean enabled = false;
         deliveries
                 .getByOrderId(order.getIdOrder())
                 .forEach(delivery -> existing.add(delivery.getOrderItem().getIdOrderItem()));
@@ -127,8 +133,15 @@ public class DigitalDeliveryService {
             delivery.setStatus(DigitalDeliveryStatus.AVAILABLE);
             delivery.setEnabledAt(LocalDateTime.now());
             deliveries.save(delivery);
+            enabled = true;
+        }
+        if (enabled && order.getUserOrder() != null) {
+            events.publishEvent(new DigitalDownloadReady(
+                    order.getUserOrder().getEmail(), order.getIdOrder()));
         }
     }
+
+    record DigitalDownloadReady(String email, Long orderId) {}
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void revokeOrder(Order order) {
@@ -158,7 +171,7 @@ public class DigitalDeliveryService {
                     || delivery.getOrderItem().getRefundRequestedQuantity() > 0
                     || delivery.getOrderItem().getFulfillmentQuantity() <= 0) continue;
             delivery.setStatus(
-                    delivery.getAttemptCount() == 0
+                    delivery.getAttemptCount() < limit(delivery)
                             ? DigitalDeliveryStatus.AVAILABLE
                             : DigitalDeliveryStatus.USED);
             delivery.setRevokedAt(null);
@@ -190,14 +203,15 @@ public class DigitalDeliveryService {
     @Transactional
     public DownloadTokenResponseDTO issueToken(String email, Long id) {
         DigitalDelivery delivery = lockDelivery(email, id, false);
-        if (delivery.getStatus() != DigitalDeliveryStatus.AVAILABLE)
-            throw new BusinessConflictException("No quedan intentos de descarga disponibles");
+        requireDownloadAvailable(delivery);
         files.validateSource(delivery.getSourceUrl());
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         delivery.setTokenHash(hash(token));
-        delivery.setTokenExpiresAt(LocalDateTime.now().plusMinutes(tokenMinutes));
+        LocalDateTime tokenExpiry = LocalDateTime.now().plusMinutes(tokenMinutes);
+        LocalDateTime deadline = deadline(delivery);
+        delivery.setTokenExpiresAt(tokenExpiry.isBefore(deadline) ? tokenExpiry : deadline);
         DownloadTokenResponseDTO response = mapper.map(delivery, DownloadTokenResponseDTO.class);
         response.setToken(token);
         return response;
@@ -206,8 +220,8 @@ public class DigitalDeliveryService {
     @Transactional
     public DownloadGrant claim(String email, Long id, String token) {
         DigitalDelivery delivery = lockDelivery(email, id, false);
-        if (delivery.getStatus() != DigitalDeliveryStatus.AVAILABLE
-                || delivery.getTokenHash() == null
+        requireDownloadAvailable(delivery);
+        if (delivery.getTokenHash() == null
                 || delivery.getTokenExpiresAt() == null
                 || !delivery.getTokenExpiresAt().isAfter(LocalDateTime.now())
                 || token == null
@@ -219,17 +233,19 @@ public class DigitalDeliveryService {
                     "Permiso de descarga invalido, vencido o utilizado");
         }
         files.validateSource(delivery.getSourceUrl());
-        delivery.setStatus(DigitalDeliveryStatus.USED);
         delivery.setAttemptedAt(LocalDateTime.now());
         delivery.setAttemptCount(Math.incrementExact(delivery.getAttemptCount()));
+        if (delivery.getAttemptCount() >= limit(delivery)) {
+            delivery.setStatus(DigitalDeliveryStatus.USED);
+        }
         invalidateToken(delivery);
         audit(
                 delivery,
                 user(email),
                 "DIGITAL_DOWNLOAD_ATTEMPT",
                 "AVAILABLE",
-                "USED",
-                "Inicio del unico intento de descarga autorizado");
+                delivery.getStatus().name(),
+                "Inicio de una descarga autorizada");
         return new DownloadGrant(delivery.getId(), delivery.getSourceUrl());
     }
 
@@ -238,12 +254,106 @@ public class DigitalDeliveryService {
         if (reason == null || reason.isBlank() || reason.length() > 500)
             throw new InvalidRequestException("Debe indicar un motivo de hasta 500 caracteres");
         DigitalDelivery delivery = lockDelivery(email, id, true);
-        if (delivery.getStatus() != DigitalDeliveryStatus.USED)
+        if (delivery.getStatus() == DigitalDeliveryStatus.REVOKED
+                || (remaining(delivery) > 0 && !expired(delivery)))
             throw new BusinessConflictException(
-                    "Solo puede rehabilitar una descarga utilizada y pagada");
+                    "Solo puede rehabilitar una descarga agotada o vencida de un pedido pagado");
+        String previous = delivery.getStatus().name();
+        delivery.setDownloadLimit(Math.incrementExact(delivery.getAttemptCount()));
+        delivery.setAccessDeadline(LocalDateTime.now().plusDays(7));
         delivery.setStatus(DigitalDeliveryStatus.AVAILABLE);
         invalidateToken(delivery);
-        audit(delivery, user(email), "DIGITAL_DOWNLOAD_REOPEN", "USED", "AVAILABLE", reason.trim());
+        audit(delivery, user(email), "DIGITAL_DOWNLOAD_REOPEN", previous, "AVAILABLE", reason.trim());
+    }
+
+    @Transactional
+    public void restoreFailedDownload(Long id) {
+        DigitalDelivery delivery = deliveries.getById(id).orElseThrow(ResourceNotFoundException::new);
+        workflow.lockOrder(delivery.getOrderItem().getOrder().getIdOrder());
+        delivery = deliveries.lockById(id).orElseThrow(ResourceNotFoundException::new);
+        if (delivery.getAttemptCount() == 0) return;
+        delivery.setAttemptCount(delivery.getAttemptCount() - 1);
+        if (delivery.getStatus() == DigitalDeliveryStatus.USED) {
+            delivery.setStatus(DigitalDeliveryStatus.AVAILABLE);
+        }
+    }
+
+    @Transactional
+    public void completeDownload(String email, Long id) {
+        DigitalDelivery found = deliveries.getById(id).orElseThrow(ResourceNotFoundException::new);
+        Order order = workflow.lockOrder(found.getOrderItem().getOrder().getIdOrder());
+        DigitalDelivery delivery = deliveries.lockById(id).orElseThrow(ResourceNotFoundException::new);
+        UserModel buyer = user(email);
+        if (order.getUserOrder() == null
+                || !Objects.equals(order.getUserOrder().getId(), buyer.getId())) {
+            throw new ResourceNotFoundException();
+        }
+        if (delivery.getFirstDownloadedAt() == null) {
+            delivery.setFirstDownloadedAt(LocalDateTime.now());
+        }
+        if (order.getDeliveryMethod() != DeliveryMethod.DIGITAL_DOWNLOAD
+                || !Set.of(OrderStatus.PENDING, OrderStatus.CONFIRMED).contains(order.getOrderStatus())
+                || !Set.of(PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED)
+                        .contains(order.getPaymentStatus())) return;
+
+        Set<Long> downloadedItems = new HashSet<>();
+        for (DigitalDelivery entry : deliveries.getByOrderId(order.getIdOrder())) {
+            if (entry.getStatus() != DigitalDeliveryStatus.REVOKED
+                    && entry.getFirstDownloadedAt() != null) {
+                downloadedItems.add(entry.getOrderItem().getIdOrderItem());
+            }
+        }
+        var items = order.getItemsOrder().stream()
+                .filter(item -> item.getFulfillmentQuantity() > 0)
+                .toList();
+        if (items.isEmpty() || items.stream().anyMatch(item ->
+                !(item.getProductOrderItem() instanceof ProductDigital)
+                        || !downloadedItems.contains(item.getIdOrderItem()))) return;
+
+        String previous = order.getOrderStatus().name();
+        order.setOrderStatus(OrderStatus.DELIVERED);
+        audit(delivery, buyer, "DIGITAL_ORDER_DELIVERED", previous, "DELIVERED",
+                "Se completo al menos una descarga de cada producto digital del pedido");
+    }
+
+    private int limit(DigitalDelivery delivery) {
+        return delivery.getDownloadLimit() == null ? 2 : delivery.getDownloadLimit();
+    }
+
+    private int remaining(DigitalDelivery delivery) {
+        return Math.max(0, limit(delivery) - delivery.getAttemptCount());
+    }
+
+    private LocalDateTime deadline(DigitalDelivery delivery) {
+        return delivery.getAccessDeadline() == null
+                ? delivery.getEnabledAt().plusDays(7)
+                : delivery.getAccessDeadline();
+    }
+
+    private boolean expired(DigitalDelivery delivery) {
+        return !deadline(delivery).isAfter(LocalDateTime.now());
+    }
+
+    private void requireDownloadAvailable(DigitalDelivery delivery) {
+        if (delivery.getStatus() == DigitalDeliveryStatus.REVOKED)
+            throw new BusinessConflictException("El acceso a la descarga fue revocado");
+        if (expired(delivery))
+            throw new BusinessConflictException("El plazo de descarga vencio");
+        if (remaining(delivery) == 0)
+            throw new BusinessConflictException("No quedan descargas disponibles");
+    }
+
+    private DigitalDeliveryResponseDTO describe(DigitalDelivery delivery) {
+        var response = mapper.map(delivery, DigitalDeliveryResponseDTO.class);
+        response.setExpired(expired(delivery));
+        response.setAccessExpiresAt(deadline(delivery));
+        response.setDownloadsRemaining(remaining(delivery));
+        response.setFirstDownloadedAt(delivery.getFirstDownloadedAt());
+        if (delivery.getStatus() != DigitalDeliveryStatus.REVOKED) {
+            response.setStatus(remaining(delivery) > 0
+                    ? DigitalDeliveryStatus.AVAILABLE : DigitalDeliveryStatus.USED);
+        }
+        return response;
     }
 
     private void invalidateToken(DigitalDelivery delivery) {

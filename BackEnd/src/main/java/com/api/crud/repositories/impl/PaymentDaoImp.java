@@ -40,6 +40,17 @@ public class PaymentDaoImp implements PaymentDao {
     }
 
     @Override
+    public List<Payment> getByProviderOrderId(String providerOrderId) {
+        return entityManager
+                .createQuery(
+                        "SELECT p FROM Payment p JOIN FETCH p.checkout JOIN FETCH p.checkout.order"
+                                + " WHERE p.checkout.providerOrderId = :id ORDER BY p.id DESC",
+                        Payment.class)
+                .setParameter("id", providerOrderId)
+                .getResultList();
+    }
+
+    @Override
     public void refreshPayment(Payment payment) {
         entityManager.refresh(payment);
     }

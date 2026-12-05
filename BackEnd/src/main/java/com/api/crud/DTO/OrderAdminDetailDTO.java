@@ -16,6 +16,10 @@ public class OrderAdminDetailDTO {
 
     @Getter
     @Setter
+    private boolean shipmentReturned;
+
+    @Getter
+    @Setter
     private SalesChannel salesChannel;
 
     @Getter

@@ -7,6 +7,8 @@ import { ErrorMessage, Field, Icon, PageTitle, SuccessMessage } from '../compone
 export function AccountPage() {
   const { user, setUser, logout } = useAuth();
   const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
+  const [editingPassword, setEditingPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [securityBusy, setSecurityBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -26,6 +28,7 @@ export function AccountPage() {
     );
     try {
       setUser(await api.updateProfile(body));
+      setEditing(false);
       setMessage('Tus datos se actualizaron.');
     } catch (problem) {
       setError(problem);
@@ -41,6 +44,7 @@ export function AccountPage() {
     setSecurityMessage('');
     try {
       await api.resetMyPassword(values);
+      setEditingPassword(false);
       setSecurityMessage('La contraseña cambió. Cerramos esta sesión para que vuelvas a ingresar.');
       window.setTimeout(() => { logout(); navigate('/ingresar', { replace: true }); }, 900);
     } catch (problem) { setSecurityError(problem); }
@@ -74,10 +78,18 @@ export function AccountPage() {
       <div className="account-grid">
         <section className="panel">
           <h2>Mis datos</h2>
-          <p className="muted">Tu correo de acceso: {user.email}</p>
+          <dl className="account-profile-data">
+            <div><dt>Nombre</dt><dd>{user.firstName} {user.lastName}</dd></div>
+            <div><dt>Correo de acceso</dt><dd>{user.email}</dd></div>
+            <div><dt>Teléfono</dt><dd>{user.phone || 'Sin cargar'}</dd></div>
+          </dl>
           <ErrorMessage error={error} />
           <SuccessMessage>{message}</SuccessMessage>
-          <form className="form-stack" onSubmit={submit}>
+          {!editing && <button type="button" className="button button-outline" onClick={() => {
+            setMessage('');
+            setEditing(true);
+          }}>Editar mis datos</button>}
+          {editing && <form className="form-stack" onSubmit={submit}>
             <div className="form-row">
               <Field
                 label="Nombre"
@@ -110,19 +122,28 @@ export function AccountPage() {
             <button className="button" disabled={busy}>
               {busy ? 'Guardando…' : 'Guardar cambios'}
             </button>
-          </form>
+            <button type="button" className="text-button" disabled={busy} onClick={() => {
+              setError(null);
+              setEditing(false);
+            }}>Cancelar</button>
+          </form>}
         </section>
         <aside className="stack">
           <section className="panel account-security">
             <h2>Seguridad</h2>
             <ErrorMessage error={securityError} />
             <SuccessMessage>{securityMessage}</SuccessMessage>
-            <form className="form-stack" onSubmit={changePassword}>
+            {!editingPassword && <button type="button" className="button button-outline" disabled={securityBusy || Boolean(securityMessage)} onClick={() => setEditingPassword(true)}>Cambiar contraseña</button>}
+            {editingPassword && <form className="form-stack" onSubmit={changePassword}>
               <Field label="Contraseña actual" name="currentPassword" type="password" required autoComplete="current-password" />
               <Field label="Nueva contraseña" name="newPassword" type="password" required minLength={8} maxLength={72} autoComplete="new-password" />
               <Field label="Confirmar nueva contraseña" name="confirmPassword" type="password" required minLength={8} maxLength={72} autoComplete="new-password" />
               <button className="button button-outline" disabled={securityBusy}>{securityBusy ? 'Guardando…' : 'Cambiar contraseña'}</button>
-            </form>
+              <button type="button" className="text-button" disabled={securityBusy} onClick={() => {
+                setSecurityError(null);
+                setEditingPassword(false);
+              }}>Cancelar</button>
+            </form>}
             <div className="account-deactivate">
               <p className="muted">La desactivación cierra tu sesión. Podrás pedir un enlace de recuperación desde el ingreso.</p>
               <button className="text-button danger" disabled={securityBusy} onClick={deactivate}>Desactivar mi cuenta</button>

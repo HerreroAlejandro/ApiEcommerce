@@ -5,7 +5,7 @@ import { money } from '../lib/format';
 import { useResource } from '../hooks/useResource';
 import { EmptyState, Icon, Pagination, ProductImage, ResourceError } from '../components/ui';
 
-function Hero() {
+function Hero({ name, onSearch }) {
   return (
     <section className="hero container">
       <div className="hero-copy">
@@ -21,9 +21,14 @@ function Hero() {
           Productos para tu día a día y nuevas ideas para descubrir. Explorá nuestra selección de
           físicos y digitales.
         </p>
-        <a className="button" href="#catalogo">
-          Explorar productos <Icon name="arrow" />
-        </a>
+        <form className="hero-product-search" role="search" onSubmit={onSearch}>
+          <label className="search-field">
+            <Icon name="search" />
+            <input key={name} name="name" type="search" aria-label="Buscar por nombre del producto"
+              placeholder="Buscá un producto por nombre" defaultValue={name} maxLength={30} />
+          </label>
+          <button className="button" type="submit">Buscar</button>
+        </form>
         <div className="hero-note">
           <span className="overlap-icon">
             <Icon name="box" size={16} />
@@ -102,8 +107,16 @@ export function CatalogPage() {
   function filter(event) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
-    if (type) values.type = type;
-    setParams(Object.fromEntries(Object.entries(values).filter(([, value]) => value !== '')));
+    change({ inStock: '', ...values, page: '' });
+  }
+  function clearFilters() {
+    change({ type: '', category: '', minPrice: '', maxPrice: '', inStock: '', page: '' });
+  }
+  function search(event) {
+    event.preventDefault();
+    const name = new FormData(event.currentTarget).get('name').trim();
+    change({ name, page: '' });
+    document.getElementById('catalogo')?.scrollIntoView();
   }
   function change(values) {
     const next = new URLSearchParams(params);
@@ -112,7 +125,7 @@ export function CatalogPage() {
   }
   return (
     <>
-      <Hero />
+      <Hero name={params.get('name') || ''} onSearch={search} />
       <section className="benefit-strip container" aria-label="Cómo comprar">
         <div>
           <Icon name="box" />
@@ -170,16 +183,6 @@ export function CatalogPage() {
             </div>
             <form className="filters" onSubmit={filter} key={key}>
               <h3>Filtrar productos</h3>
-              <label className="search-field">
-                <Icon name="search" />
-                <input
-                  name="name"
-                  aria-label="Buscar productos"
-                  placeholder="¿Qué estás buscando?"
-                  defaultValue={params.get('name') || ''}
-                  maxLength={30}
-                />
-              </label>
               <select
                 className="input category-filter"
                 name="category"
@@ -226,7 +229,7 @@ export function CatalogPage() {
                 <Icon name="filter" size={16} />
                 Aplicar filtros
               </button>
-              <button className="text-button catalog-clear" type="button" onClick={() => setParams({})}>
+              <button className="text-button catalog-clear" type="button" onClick={clearFilters}>
                 Limpiar filtros
               </button>
             </form>
@@ -271,7 +274,7 @@ export function CatalogPage() {
             Probá con otros filtros o volvé a explorar el catálogo completo.
             <br />
             <button className="text-button" onClick={() => setParams({})}>
-              Limpiar filtros
+              Ver todos los productos
             </button>
           </EmptyState>
         ) : (

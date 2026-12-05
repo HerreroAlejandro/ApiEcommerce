@@ -461,6 +461,9 @@ public class ModelMapperConfig {
                             mapping.map(
                                     source -> source.getProductOrderItem().getType(),
                                     OrderItemResponseDTO::setProductType);
+                            mapping.map(
+                                    OrderItem::getFulfillmentQuantity,
+                                    OrderItemResponseDTO::setFulfillmentQuantity);
                         });
         mapper.createTypeMap(
                         OrderItem.class,

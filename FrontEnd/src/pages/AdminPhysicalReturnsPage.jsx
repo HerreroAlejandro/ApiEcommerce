@@ -116,8 +116,15 @@ export function AdminPhysicalReturnsPage() {
   }
 
   const records = list?.content || [];
-  const eligibleOrder = order && ['SHIPPED', 'DELIVERED'].includes(order.orderStatus) && order.itemsOrder?.some((item) => item.productType === 'PHYSICAL' && item.fulfillmentQuantity > 0) && ['PAID', 'PARTIALLY_REFUNDED', 'CHARGED_BACK', 'REVIEW', 'REFUNDED'].includes(order.paymentStatus);
   const orderItems = (order?.itemsOrder || []).filter((item) => item.productType === 'PHYSICAL' && item.fulfillmentQuantity > 0);
+  let returnBlockedReason = '';
+  if (order && !['SHIPPED', 'DELIVERED'].includes(order.orderStatus)) {
+    returnBlockedReason = 'El pedido debe estar enviado o entregado.';
+  } else if (order && !['PAID', 'PARTIALLY_REFUNDED', 'CHARGED_BACK', 'REVIEW', 'REFUNDED'].includes(order.paymentStatus)) {
+    returnBlockedReason = 'El estado del pago no permite abrir una devolución.';
+  } else if (order && orderItems.length === 0) {
+    returnBlockedReason = 'El pedido no muestra unidades físicas aptas para devolver.';
+  }
 
   return <div className="container section admin-returns">
     <PageTitle eyebrow="Administración" title="Devoluciones físicas">Registrá solicitudes, recepción de artículos y cantidades que vuelven al stock.</PageTitle>
@@ -147,15 +154,16 @@ export function AdminPhysicalReturnsPage() {
         </> : <div className="admin-inline-note">No hay una solicitud registrada para este pedido.</div>}
 
         {canManage && <div className="admin-actions admin-return-actions">
-          {!selected && eligibleOrder && <button className="button button-small" disabled={busy} onClick={() => setAction({ kind: 'request', title: 'Abrir solicitud de devolución' })}>Abrir devolución</button>}
-          {selected && ['REQUESTED', 'RECEIVED'].includes(selected.status) && <button className="button button-small" disabled={busy} onClick={beginReceive}>Registrar recepción</button>}
+          {!selected && !returnBlockedReason && <button className="button button-small" disabled={busy || Boolean(error)} onClick={() => setAction({ kind: 'request', title: 'Abrir solicitud de devolución' })}>Abrir devolución</button>}
+          {!selected && returnBlockedReason && <p className="admin-inline-note">{returnBlockedReason}</p>}
+          {selected?.status === 'REQUESTED' && <button className="button button-small" disabled={busy} onClick={beginReceive}>Registrar recepción</button>}
           {selected?.status === 'REQUESTED' && <button className="button button-outline button-small" disabled={busy} onClick={() => setAction({ kind: 'waive', title: 'Registrar excepción administrativa' })}>Registrar excepción</button>}
         </div>}
         {!canManage && <p className="admin-inline-note">SUPPORT puede consultar devoluciones. Su creación y resolución requieren ADMIN.</p>}
 
         {action && <form className="admin-user-action-form" onSubmit={submitAction}>
           <div className="admin-panel-heading"><h3>{action.title}</h3><button className="text-button" type="button" onClick={() => setAction(null)}>Cerrar</button></div>
-          {action.kind === 'receive' && <><p className="muted">Las cantidades son acumuladas y no pueden bajar de lo registrado previamente. Indicá cuántas unidades llegaron y cuántas vuelven al stock.</p>{orderItems.map((item) => {
+          {action.kind === 'receive' && <><p className="muted">Indicá cuántas unidades llegaron y cuántas vuelven al stock. Al confirmar, se cierra la recepción de esta devolución.</p>{orderItems.map((item) => {
             const state = lines[item.idOrderItem] || {};
             return <div className="admin-return-receive-line" key={item.idOrderItem}><div><strong>{item.productName}</strong><small>#{item.idOrderItem} · entregadas: {item.fulfillmentQuantity}</small></div><Field label="Recibidas acumuladas" name={`received-${item.idOrderItem}`} type="number" min={state.priorReceived || 0} max={item.fulfillmentQuantity} step="1" value={state.received} onChange={(event) => setLines((current) => ({ ...current, [item.idOrderItem]: { ...current[item.idOrderItem], received: event.target.value } }))} /><Field label="Al stock acumulado" name={`restocked-${item.idOrderItem}`} type="number" min={state.priorRestocked || 0} max={state.received || item.fulfillmentQuantity} step="1" value={state.restocked} onChange={(event) => setLines((current) => ({ ...current, [item.idOrderItem]: { ...current[item.idOrderItem], restocked: event.target.value } }))} /></div>;
           })}</>}

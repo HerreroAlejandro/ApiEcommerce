@@ -55,6 +55,18 @@ public class DigitalDeliveryController {
         if (!request.getMethod().equals("GET") || request.getHeader("Range") != null) {
             throw new InvalidRequestException("La descarga requiere GET completo, sin rangos");
         }
-        files.stream(deliveries.claim(authentication.getName(), id, token), response);
+        var grant = deliveries.claim(authentication.getName(), id, token);
+        try {
+            files.stream(grant, response);
+            response.flushBuffer();
+        } catch (IOException | RuntimeException failure) {
+            try {
+                deliveries.restoreFailedDownload(id);
+            } catch (RuntimeException recoveryFailure) {
+                failure.addSuppressed(recoveryFailure);
+            }
+            throw failure;
+        }
+        deliveries.completeDownload(authentication.getName(), id);
     }
 }

@@ -14,6 +14,10 @@ public class OrderDetailDTO {
 
     @Getter
     @Setter
+    private boolean shipmentReturned;
+
+    @Getter
+    @Setter
     private Long idOrder;
 
     @Getter

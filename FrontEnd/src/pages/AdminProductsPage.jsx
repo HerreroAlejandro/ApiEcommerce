@@ -239,10 +239,8 @@ export function AdminProductsPage() {
       <ErrorMessage error={error} />
       <SuccessMessage>{message}</SuccessMessage>
 
-      <section className="panel admin-editor">
-        <div className="admin-panel-heading">
-          <div><span className="eyebrow">Catálogo</span><h2>Categorías</h2></div>
-        </div>
+      <details className="panel admin-product-menu">
+        <summary>Categorías</summary>
         <form className="admin-inline-form" onSubmit={addCategory}>
           <Field label="Nueva categoría" name="newCategoryName" value={newCategoryName} onChange={(event) => setNewCategoryName(event.target.value)} required maxLength={50} />
           <button className="button" disabled={busy || !newCategoryName.trim()}>Agregar</button>
@@ -261,7 +259,7 @@ export function AdminProductsPage() {
           </ul>
         )}
         <p className="muted admin-help">Las categorías con productos asignados no se pueden desactivar. Primero reasigná esos productos.</p>
-      </section>
+      </details>
 
       {editor && (
         <section className="panel admin-editor">
@@ -302,7 +300,9 @@ export function AdminProductsPage() {
         </section>
       )}
 
-      <form className="panel admin-filters" onSubmit={applyFilters}>
+      <details className="panel admin-product-menu">
+        <summary>Filtros{Object.values(appliedFilters).filter((value) => value !== '').length > 0 ? ' · Aplicados' : ''}</summary>
+        <form className="admin-filters" onSubmit={applyFilters}>
         <Field label="Nombre" name="name" placeholder="Buscar producto" defaultValue={filters.name} />
         <label className="field"><span>Categoría</span><select className="input" name="category" defaultValue={filters.category}><option value="">Todas</option>{categories.map((category) => <option key={category.id} value={category.name}>{category.name}{category.active ? '' : ' (desactivada)'}</option>)}</select></label>
         <label className="field"><span>Tipo</span><select className="input" name="type" defaultValue={filters.type}><option value="">Todos</option><option value="PHYSICAL">Físico</option><option value="DIGITAL">Digital</option></select></label>
@@ -311,7 +311,8 @@ export function AdminProductsPage() {
         <label className="field"><span>Estado</span><select className="input" name="active" defaultValue={filters.active}><option value="">Todos</option><option value="true">Activos</option><option value="false">Desactivados</option></select></label>
         <label className="field"><span>Stock</span><select className="input" name="inStock" defaultValue={filters.inStock}><option value="">Cualquiera</option><option value="true">Con stock</option><option value="false">Sin stock</option></select></label>
         <div className="admin-actions"><button className="button button-small">Filtrar</button><button type="button" className="button button-outline button-small" onClick={(event) => { event.currentTarget.form.reset(); setFilters({ name: '', category: '', type: '', active: '', inStock: '' }); setAppliedFilters({}); setPage(0); }}>Limpiar</button></div>
-      </form>
+        </form>
+      </details>
 
       {loading ? <Loading>Cargando productos…</Loading> : rows.length === 0 ? <div className="panel admin-empty"><h2>No hay productos para mostrar</h2><p className="muted">Probá cambiar los filtros o creá un producto.</p></div> : (
         <div className="admin-product-list">

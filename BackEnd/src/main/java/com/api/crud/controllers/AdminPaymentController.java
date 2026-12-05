@@ -157,7 +157,7 @@ public class AdminPaymentController {
 
     // ADMIN pide consultar nuevamente una operación al proveedor.
     @PostMapping("/payment-checkouts/{providerOrderId}/sync")
-    public ResponseEntity<List<PaymentResponseDTO>> synchronize(
+    public ResponseEntity<List<PaymentAdminResponseDTO>> synchronize(
             Authentication authentication,
             @PathVariable @Pattern(regexp = "ORD[A-Z0-9]{1,61}") String providerOrderId) {
         return ResponseEntity.ok(payments.synchronize(authentication.getName(), providerOrderId));

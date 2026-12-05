@@ -15,6 +15,8 @@ public interface PaymentDao {
 
     Optional<String> getProviderOrderIdByPaymentId(Long paymentId);
 
+    List<Payment> getByProviderOrderId(String providerOrderId);
+
     void refreshPayment(Payment payment);
 
     Optional<PaymentCheckout> getCheckoutByOrderId(Long orderId);

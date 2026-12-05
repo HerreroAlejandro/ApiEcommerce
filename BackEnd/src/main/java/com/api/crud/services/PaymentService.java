@@ -102,14 +102,15 @@ public class PaymentService {
                 .toList();
     }
 
-    public List<PaymentResponseDTO> synchronize(String email, String providerOrderId) {
+    public List<PaymentAdminResponseDTO> synchronize(String email, String providerOrderId) {
         if (!user(email).getRoleNames().contains("ADMIN")) throw new ForbiddenOperationException();
-        List<PaymentResponseDTO> result =
-                confirmations.applyOrder(client.getOrder(providerOrderId));
+        List<PaymentResponseDTO> result = confirmations.applyOrder(client.getOrder(providerOrderId));
         if (result == null)
             throw new ResourceNotFoundException("El pago no pertenece a una orden de esta API");
-        List<PaymentResponseDTO> reconciled = chargebacks.synchronizeOrderCases(providerOrderId);
-        return reconciled == null ? result : reconciled;
+        chargebacks.synchronizeOrderCases(providerOrderId);
+        return payments.getByProviderOrderId(providerOrderId).stream()
+                .map(payment -> mapper.map(payment, PaymentAdminResponseDTO.class))
+                .toList();
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

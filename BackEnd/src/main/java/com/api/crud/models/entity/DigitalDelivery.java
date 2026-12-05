@@ -59,6 +59,16 @@ public class DigitalDelivery {
     @Setter
     private int attemptCount;
 
+    @Getter @Setter
+    private Integer downloadLimit;
+
+    @Getter @Setter
+    private LocalDateTime accessDeadline;
+
+    @Getter
+    @Setter
+    private LocalDateTime firstDownloadedAt;
+
     @Column(length = 64)
     @Getter
     @Setter

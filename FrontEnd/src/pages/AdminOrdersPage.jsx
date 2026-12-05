@@ -95,7 +95,7 @@ export function AdminOrdersPage() {
                 <Link className="panel admin-attention-row" key={order.idOrder} to={`/admin/pedidos/${order.idOrder}`}>
                   <span className="admin-attention-action">{nextAction(order)}</span>
                   <span className="admin-attention-order"><strong>Pedido #{order.idOrder}</strong><small>{order.userEmail || `Usuario #${order.userId ?? '?'}`} | {dateTime(order.purchaseDateOrder)}</small></span>
-                  <span className="admin-order-statuses"><Status value={order.orderStatus} labels={orderLabels} /><Status value={order.paymentStatus} labels={paymentLabels} /></span>
+                  <span className="admin-order-statuses"><Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} /><Status value={order.paymentStatus} labels={paymentLabels} /></span>
                   <strong>{money(order.totalOrder)}</strong>
                   <span className="admin-order-open">Abrir</span>
                 </Link>
@@ -119,7 +119,7 @@ export function AdminOrdersPage() {
             <Link className="panel admin-order-row" key={order.idOrder} to={`/admin/pedidos/${order.idOrder}`}>
               <div className="admin-order-heading"><strong>Pedido #{order.idOrder}</strong><span>{dateTime(order.purchaseDateOrder)}</span></div>
               <div className="admin-order-customer"><span>{order.userEmail || `Usuario #${order.userId ?? '?'}`}</span><small>{channelLabels[order.salesChannel] || order.salesChannel} ? {deliveryLabels[order.deliveryMethod] || order.deliveryMethod}</small></div>
-              <div className="admin-order-statuses"><Status value={order.orderStatus} labels={orderLabels} /><Status value={order.paymentStatus} labels={paymentLabels} /></div>
+              <div className="admin-order-statuses"><Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} /><Status value={order.paymentStatus} labels={paymentLabels} /></div>
               <strong className="admin-order-total">{money(order.totalOrder)}</strong>
               <span className="admin-order-open">Ver detalle ?</span>
             </Link>
@@ -135,6 +135,7 @@ export function AdminOrderPage() {
   const { id } = useParams();
   const { token } = useAuth();
   const [order, setOrder] = useState(null);
+  const [physicalReturn, setPhysicalReturn] = useState(null);
   const [history, setHistory] = useState(null);
   const [historyPage, setHistoryPage] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -151,6 +152,20 @@ export function AdminOrderPage() {
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    let active = true;
+    setPhysicalReturn(null);
+    if (order?.deliveryMethod === 'SHIPPING' && ['SHIPPED', 'DELIVERED'].includes(order.orderStatus)
+        && String(order.idOrder) === id) {
+      api.adminPhysicalReturn(id).then((result) => {
+        if (active) setPhysicalReturn(result);
+      }).catch(() => {
+        if (active) setPhysicalReturn(null);
+      });
+    }
+    return () => { active = false; };
+  }, [id, order]);
 
   async function loadHistory(nextPage = 0) {
     setBusy(true);
@@ -227,9 +242,9 @@ export function AdminOrderPage() {
         <div className="stack">
           <section className="panel">
             <div className="admin-panel-heading"><div><span className="eyebrow">Estado</span><h2>Situación del pedido</h2></div></div>
-            <div className="admin-order-statuses"><Status value={order.orderStatus} labels={orderLabels} /><Status value={order.paymentStatus} labels={paymentLabels} /></div>
+            <div className="admin-order-statuses"><Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} /><Status value={order.paymentStatus} labels={paymentLabels} /></div>
             <div className="admin-actions admin-order-controls">
-              {nextStatus && <button className="button button-small" disabled={busy} onClick={() => setForm({ kind: 'status', status: nextStatus, title: `Marcar como ${orderLabels[nextStatus]?.toLowerCase()}` })}>{orderLabels[nextStatus]}</button>}
+              {!order.shipmentReturned && nextStatus && <button className="button button-small" disabled={busy} onClick={() => setForm({ kind: 'status', status: nextStatus, title: `Marcar como ${orderLabels[nextStatus]?.toLowerCase()}` })}>{orderLabels[nextStatus]}</button>}
               {canCancel && canCancelAsOperator && <button className="button button-outline button-small danger" disabled={busy} onClick={() => setForm({ kind: 'cancel', title: 'Cancelar pedido' })}>Cancelar pedido</button>}
               {shipping && paid && ['CONFIRMED', 'SHIPPED'].includes(order.orderStatus) && <button className="button button-outline button-small" disabled={busy} onClick={() => setForm({ kind: 'shipment', title: 'Seguimiento del envío' })}>{tracking ? 'Actualizar seguimiento' : 'Cargar seguimiento'}</button>}
               <button className="button button-outline button-small" disabled={busy} onClick={() => loadHistory()}>Historial</button>
@@ -253,6 +268,11 @@ export function AdminOrderPage() {
           <section className="panel"><h2>Cliente</h2><dl className="admin-order-data"><div><dt>Correo</dt><dd>{order.userEmail || 'Venta presencial'}</dd></div><div><dt>ID de usuario</dt><dd>{order.userId ?? 'Sin cuenta asociada'}</dd></div></dl></section>
           <section className="panel"><h2>Totales</h2><dl className="admin-order-data"><div><dt>Productos</dt><dd>{money(order.itemsSubtotal)}</dd></div><div><dt>Envío</dt><dd>{money(order.shippingCost)}</dd></div><div className="admin-order-grand-total"><dt>Total</dt><dd>{money(order.totalOrder)}</dd></div></dl></section>
           {order.shippingAddress && <section className="panel"><h2>Dirección guardada</h2><address className="admin-address">{order.shippingAddress.recipientName}<br />{order.shippingAddress.street} {order.shippingAddress.streetNumber}{order.shippingAddress.apartment ? `, ${order.shippingAddress.apartment}` : ''}<br />{order.shippingAddress.city}, {order.shippingAddress.region} {order.shippingAddress.postalCode}<br />{order.shippingAddress.countryCode}<br />{order.shippingAddress.phone}</address></section>}
+          {physicalReturn?.orderId === order.idOrder && <section className="panel">
+            <h2>Devolución física</h2>
+            <p>{{ REQUESTED: 'Solicitada', RECEIVED: 'Recepción confirmada', WAIVED: 'Excepción registrada' }[physicalReturn.status]}</p>
+            <Link className="text-button" to="/admin/devoluciones">Ir a devoluciones</Link>
+          </section>}
           {tracking && <section className="panel"><h2>Seguimiento</h2><dl className="admin-order-data"><div><dt>Transportista</dt><dd>{tracking.carrier}</dd></div><div><dt>Número</dt><dd>{tracking.trackingNumber}</dd></div><div><dt>Despachado</dt><dd>{dateTime(tracking.shippedAt)}</dd></div><div><dt>Entregado</dt><dd>{dateTime(tracking.deliveredAt)}</dd></div></dl>{tracking.trackingUrl && <a className="text-button" href={tracking.trackingUrl} target="_blank" rel="noreferrer">Abrir seguimiento externo ↗</a>}</section>}
           {order.storeSale && <section className="panel"><h2>Venta presencial</h2><dl className="admin-order-data"><div><dt>Referencia</dt><dd>{order.storeSale.reference}</dd></div><div><dt>Medio de pago</dt><dd>{order.storeSale.paymentMethod}</dd></div><div><dt>Referencia de pago</dt><dd>{order.storeSale.paymentReference || '—'}</dd></div><div><dt>Cliente</dt><dd>{order.storeSale.customerName || '—'}</dd></div><div><dt>Teléfono</dt><dd>{order.storeSale.customerPhone || '—'}</dd></div><div><dt>Cajero</dt><dd>{order.storeSale.cashierUserId ?? '—'}</dd></div><div><dt>Retirado</dt><dd>{dateTime(order.storeSale.deliveredAt)}</dd></div></dl></section>}
         </aside>

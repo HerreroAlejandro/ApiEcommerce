@@ -40,4 +40,17 @@ public class DigitalDeliveryResponseDTO {
     @Getter
     @Setter
     private int attemptCount;
+
+    @Getter @Setter
+    private boolean expired;
+
+    @Getter @Setter
+    private int downloadsRemaining;
+
+    @Getter @Setter
+    private LocalDateTime accessExpiresAt;
+
+    @Getter
+    @Setter
+    private LocalDateTime firstDownloadedAt;
 }

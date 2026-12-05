@@ -83,8 +83,7 @@ export function AdminDigitalDeliveriesPage() {
       {deliveries?.length ? <div className="admin-digital-list">{deliveries.map((delivery) => <article className="panel admin-digital-card" key={delivery.id}>
         <div className="admin-digital-main"><span className={`admin-status ${delivery.status === 'AVAILABLE' ? 'is-active' : ''}`}>{deliveryLabels[delivery.status] || delivery.status}</span><h2>{delivery.productName}</h2><span>Entrega #{delivery.id} · artículo #{delivery.orderItemId}</span></div>
         <dl className="admin-digital-data"><div><dt>Habilitada</dt><dd>{when(delivery.enabledAt)}</dd></div><div><dt>Intento más reciente</dt><dd>{when(delivery.attemptedAt)}</dd></div><div><dt>Revocada</dt><dd>{when(delivery.revokedAt)}</dd></div><div><dt>Intentos realizados</dt><dd>{delivery.attemptCount}</dd></div></dl>
-        {delivery.status === 'USED' && canRestore && <button className="button button-outline button-small" disabled={busy} onClick={() => setSelected(delivery)}>Rehabilitar descarga</button>}
-        {delivery.status === 'USED' && !canRestore && <small className="admin-inline-note">La orden no cumple actualmente las condiciones para reabrir la descarga.</small>}
+        {delivery.status !== 'REVOKED' && (delivery.expired || delivery.status === 'USED') && canRestore && <button className="button button-outline button-small" disabled={busy} onClick={() => setSelected(delivery)}>Rehabilitar descarga</button>}
       </article>)}</div> : <div className="panel admin-empty"><h2>No hay entregas digitales</h2><p className="muted">La orden no contiene descargas digitales habilitadas.</p></div>}
     </>}
 

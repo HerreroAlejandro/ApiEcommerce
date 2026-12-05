@@ -38,6 +38,9 @@ public class OrderService {
 
     private final PaymentDao payments;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private PhysicalReturnDao physicalReturns;
+
     @Value("${orders.expiration.reservation-minutes:30}")
     private long reservationMinutes = 30;
 
@@ -185,7 +188,11 @@ public class OrderService {
     public Page<OrderListDTO> getMyOrders(
             String email, OrderStatus status, PaymentStatus payment, Pageable pageable) {
         return workflow.search(user(email).getId(), null, status, payment, null, null, pageable)
-                .map(order -> mapper.map(order, OrderListDTO.class));
+                .map(order -> {
+                    var dto = mapper.map(order, OrderListDTO.class);
+                    dto.setShipmentReturned(shipmentReturned(order));
+                    return dto;
+                });
     }
 
     public OrderDetailDTO getMyOrder(String email, Long id) {
@@ -200,7 +207,7 @@ public class OrderService {
             LocalDateTime end,
             Pageable pageable) {
         return workflow.search(null, email, status, payment, start, end, pageable)
-                .map(order -> mapper.map(order, OrderAdminListDTO.class));
+                .map(this::adminList);
     }
 
     public Page<OrderAdminListDTO> getOperationalOrderQueue(
@@ -209,18 +216,47 @@ public class OrderService {
         boolean includePaymentReview =
                 actor.getRoleNames().contains("ADMIN") || actor.getRoleNames().contains("SUPPORT");
         return workflow.getOperationalQueue(includePaymentReview, pageable)
-                .map(order -> mapper.map(order, OrderAdminListDTO.class));
+                .map(this::adminList);
     }
 
     public OrderAdminDetailDTO getAdminOrder(Long id) {
         Order order =
                 orderDao.getOrderById(id)
                         .orElseThrow(() -> new ResourceNotFoundException("Orden no encontrada"));
-        return mapper.map(order, OrderAdminDetailDTO.class);
+        var dto = mapper.map(order, OrderAdminDetailDTO.class);
+        dto.setShipmentReturned(shipmentReturned(order));
+        return dto;
     }
 
     private OrderDetailDTO detail(Order order) {
-        return mapper.map(order, OrderDetailDTO.class);
+        var dto = mapper.map(order, OrderDetailDTO.class);
+        dto.setShipmentReturned(shipmentReturned(order));
+        return dto;
+    }
+
+    private OrderAdminListDTO adminList(Order order) {
+        var dto = mapper.map(order, OrderAdminListDTO.class);
+        dto.setShipmentReturned(shipmentReturned(order));
+        return dto;
+    }
+
+    private boolean shipmentReturned(Order order) {
+        if (order.getDeliveryMethod() != DeliveryMethod.SHIPPING
+                || !Set.of(OrderStatus.SHIPPED, OrderStatus.DELIVERED).contains(order.getOrderStatus()))
+            return false;
+        var receipt = physicalReturns.getByOrderId(order.getIdOrder()).orElse(null);
+        if (receipt == null || receipt.getStatus() != PhysicalReturnStatus.RECEIVED) return false;
+        var physical = order.getItemsOrder().stream()
+                .filter(item -> item.getProductOrderItem() instanceof ProductPhysical)
+                .filter(item -> item.getFulfillmentQuantity() > 0)
+                .toList();
+        boolean mixed = order.getItemsOrder().stream()
+                .anyMatch(item -> item.getProductOrderItem() instanceof ProductDigital
+                        && item.getFulfillmentQuantity() > 0);
+        return mixed && !physical.isEmpty() && physical.stream().allMatch(item ->
+                receipt.getItems().stream().anyMatch(line ->
+                        Objects.equals(line.getOrderItemId(), item.getIdOrderItem())
+                                && line.getReceivedQuantity() >= item.getFulfillmentQuantity()));
     }
 
     private void audit(

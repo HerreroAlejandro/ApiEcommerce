@@ -122,6 +122,8 @@ public class PhysicalReturnService {
         eligible(order);
         PhysicalReturn result =
                 returns.getByOrderId(orderId).orElseThrow(ResourceNotFoundException::new);
+        if (result.getStatus() != PhysicalReturnStatus.REQUESTED)
+            throw new BusinessConflictException("La devolucion ya fue resuelta");
         List<OrderItem> physical =
                 order.getItemsOrder().stream()
                         .filter(item -> item.getProductOrderItem() instanceof ProductPhysical)
@@ -157,8 +159,8 @@ public class PhysicalReturnService {
                         "Las cantidades acumuladas de devolucion no pueden disminuir ni superar la"
                                 + " entrega");
         }
-        if (result.getStatus() == PhysicalReturnStatus.WAIVED)
-            throw new BusinessConflictException("La devolucion ya fue resuelta sin recepcion");
+        if (received.values().stream().noneMatch(line -> line.getReceivedQuantity() > 0))
+            throw new InvalidRequestException("Indica al menos una unidad recibida");
         boolean changed =
                 received.values().stream()
                         .anyMatch(

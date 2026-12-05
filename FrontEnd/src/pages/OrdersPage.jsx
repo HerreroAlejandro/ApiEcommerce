@@ -73,7 +73,7 @@ export function OrdersPage() {
                   <p>{dateTime(order.purchaseDateOrder)}</p>
                 </div>
                 <div className="order-statuses">
-                  <Status value={order.orderStatus} labels={orderLabels} />
+                  <Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} />
                   <Status value={order.paymentStatus} labels={paymentLabels} />
                 </div>
                 <strong>{money(order.totalOrder)}</strong>
@@ -161,6 +161,13 @@ export function OrderPage() {
           /* Keep the regular filename. */
         }
       }
+      if (/\.bin$/i.test(filename)) {
+        const signature = new Uint8Array(await result.blob.slice(0, 8).arrayBuffer());
+        const rarHeader = [82, 97, 114, 33, 26, 7];
+        const isRar = rarHeader.every((byte, index) => signature[index] === byte)
+          && (signature[6] === 0 || (signature[6] === 1 && signature[7] === 0));
+        if (isRar) filename = filename.replace(/\.bin$/i, '.rar');
+      }
       const url = URL.createObjectURL(result.blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -205,7 +212,7 @@ export function OrderPage() {
           </button>
         }
       >
-        <Status value={order.orderStatus} labels={orderLabels} />{' '}
+        <Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} />{' '}
         <Status value={order.paymentStatus} labels={paymentLabels} />
       </PageTitle>
       <ErrorMessage error={problem} />
@@ -275,25 +282,30 @@ export function OrderPage() {
                 <Icon name="download" /> Tus descargas
               </h2>
               <p className="muted">
-                Cada producto admite un intento de descarga. Si hubo un inconveniente, contactá al
-                comercio para revisar el acceso.
+                Cada producto admite dos descargas durante los siete días posteriores a su
+                habilitación. Si necesitás otro intento, contactá al comercio.
               </p>
               {deliveries.map((delivery) => (
                 <div className="delivery-row" key={delivery.id}>
                   <div>
                     <h3>{delivery.productName}</h3>
                     <small>
-                      {{
-                        AVAILABLE: 'Disponible',
-                        USED: 'Intento utilizado',
+                      {delivery.expired && delivery.status !== 'REVOKED' ? 'Plazo vencido' : {
+                        AVAILABLE: `Descargas disponibles: ${delivery.downloadsRemaining}`,
+                        USED: 'Descargas agotadas',
                         REVOKED: 'Acceso suspendido',
                       }[delivery.status] || delivery.status}
                     </small>
+                    {delivery.status !== 'REVOKED' && delivery.accessExpiresAt && (
+                      <small> · Hasta {new Date(delivery.accessExpiresAt).toLocaleString('es-AR')}</small>
+                    )}
+                    {delivery.firstDownloadedAt && <small> · Descargado</small>}
                   </div>
                   <button
                     className="button button-outline button-small"
                     disabled={
                       busy ||
+                      delivery.expired ||
                       delivery.status !== 'AVAILABLE' ||
                       !['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus)
                     }

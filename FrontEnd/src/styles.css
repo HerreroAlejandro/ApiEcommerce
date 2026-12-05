@@ -619,6 +619,19 @@ svg {
 .input::placeholder {
   color: #92998e;
 }
+.hero-product-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+  max-width: 520px;
+}
+
+.hero-product-search .search-field {
+  flex: 1 1 230px;
+  min-width: 0;
+}
+
 .search-field {
   display: flex;
   align-items: center;
@@ -1247,6 +1260,19 @@ svg {
 }
 .admin-products > .page-title {
   margin-bottom: 30px;
+}
+.admin-product-menu {
+  margin-bottom: 14px;
+}
+.admin-product-menu > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.admin-product-menu[open] > summary {
+  margin-bottom: 16px;
+}
+.admin-product-menu > .admin-filters {
+  margin-bottom: 0;
 }
 .admin-editor,
 .admin-filters,
@@ -3362,6 +3388,21 @@ address {
   background: #80372e;
   border-color: #80372e;
 }
+.account-profile-data {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.account-profile-data dt {
+  font-weight: 600;
+}
+
+.account-profile-data dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
 .account-security h2 {
   margin-top: 0;
 }

@@ -181,14 +181,47 @@ export function AdminPaymentsPage() {
     setBusy(true);
     setError(null);
     setMessage('');
+    setSelected(null);
+    setOrder(null);
+    setOrderPayments(null);
+    setRefunds([]);
+    setRefundAttempts({});
+    setExpandedRefundId(null);
+    setAttemptPages({});
+    setAction(null);
     try {
       const synced = await api.synchronizePaymentOrder(providerOrderId);
-      setMessage(`Sincronización completada. Se encontraron ${synced.length} pagos.`);
-      if (mode === 'review') await loadReview();
-      if (order?.idOrder) {
-        const payments = await api.adminPayments(order.idOrder);
-        setOrderPayments(payments);
+      let resultMessage = synced.length === 0
+        ? 'Consulta completada. Mercado Pago no informó pagos para esta orden.'
+        : `Sincronización completada. Se encontraron ${synced.length} ${synced.length === 1 ? 'pago' : 'pagos'}.`;
+      const refreshedReview = await api.adminReviewPayments(reviewPage);
+      setReview(refreshedReview);
+      const orderId = synced.find((payment) => payment.orderId)?.orderId;
+      if (orderId) {
+        const [detail, orderPayments] = await Promise.all([
+          api.adminOrder(orderId),
+          api.adminPayments(orderId),
+        ]);
+        setMode('order');
+        setOrderIdInput(String(orderId));
+        setOrder(detail);
+        setOrderPayments(orderPayments);
+        if (synced[0]) await selectPayment(synced[0], orderId);
+        if (detail.paymentStatus === 'PAID') {
+          resultMessage = 'El pago ya está registrado y el pedido figura pagado.';
+        } else if (detail.paymentStatus === 'REVIEW') {
+          resultMessage = 'El pago quedó en revisión y requiere resolución administrativa.';
+        } else if (detail.paymentStatus === 'PARTIALLY_REFUNDED') {
+          resultMessage = 'El pago está registrado y tiene un reembolso parcial.';
+        } else if (detail.paymentStatus === 'REFUNDED') {
+          resultMessage = 'El pago está registrado como reembolsado.';
+        } else if (detail.paymentStatus === 'FAILED') {
+          resultMessage = 'La consulta terminó: el pago no fue aprobado.';
+        } else if (detail.paymentStatus === 'PENDING') {
+          resultMessage = 'La consulta terminó. El pedido todavía está pendiente de pago.';
+        }
       }
+      setMessage(resultMessage);
     } catch (problem) { setError(problem); }
     finally { setBusy(false); }
   }
