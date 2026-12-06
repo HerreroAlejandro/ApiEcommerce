@@ -17,7 +17,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.util.Optional;
 
 @Configuration
-@Order(2)
 public class AdminInitializer {
 
     @Autowired
@@ -35,7 +34,14 @@ public class AdminInitializer {
     @Value("${ADMIN_PASSWORD}")
     private String adminPassword;
 
+    @Value("${ADMIN_FIRST_NAME:Admin}")
+    private String adminFirstName;
+
+    @Value("${ADMIN_LAST_NAME:Tienda}")
+    private String adminLastName;
+
     @Bean
+    @Order(2)
     CommandLineRunner createAdmin() {
         return args -> {
             Optional<UserModel> existingAdmin = userDao.getUserByEmail(adminEmail);
@@ -50,8 +56,8 @@ public class AdminInitializer {
                                             new RuntimeException(
                                                     "El rol ADMIN no existe en la base de datos"));
             UserModel admin = new UserModel();
-            admin.setFirstName("Alejandro Ariel");
-            admin.setLastName("Herrero");
+            admin.setFirstName(adminFirstName);
+            admin.setLastName(adminLastName);
             admin.setEmail(adminEmail);
             admin.setPhone(null);
             admin.setPassword(passwordEncoder.encode(adminPassword));

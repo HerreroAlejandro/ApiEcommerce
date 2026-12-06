@@ -1,0 +1,5 @@
+/BackEnd/target/
+/logs/
+/BackEnd/logs/
+**/.env
+**/.env.local

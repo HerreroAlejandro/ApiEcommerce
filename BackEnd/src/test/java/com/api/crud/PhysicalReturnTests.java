@@ -103,7 +103,8 @@ class PhysicalReturnTests {
         assertNotNull(result.getResolvedAt());
         assertEquals(1, result.getItems().get(0).getRestockedQuantity());
         assertEquals(4, product.getStockProduct());
-        service.receive("admin@example.com", 10L, receipt(2, 1));
+        assertThrows(BusinessConflictException.class,
+                () -> service.receive("admin@example.com", 10L, receipt(2, 1)));
         assertEquals(4, product.getStockProduct());
         assertEquals(OrderStatus.DELIVERED, order.getOrderStatus());
         assertEquals(PaymentStatus.PAID, order.getPaymentStatus());
@@ -154,7 +155,7 @@ class PhysicalReturnTests {
         product.setStockProduct(3);
         service.receive("admin@example.com", 10L, receipt(2, 1));
         assertThrows(
-                InvalidRequestException.class,
+                BusinessConflictException.class,
                 () -> service.receive("admin@example.com", 10L, receipt(2, 2)));
         assertEquals(4, product.getStockProduct());
     }
@@ -210,10 +211,8 @@ class PhysicalReturnTests {
     }
 
     @Test
-    void cumulativePartialReceiptsRestockOnlyNewUnitsAndGateEachRefund() {
+    void partialReceiptClosesReceptionAndLimitsRefundToReceivedUnits() {
         service.request("admin@example.com", 10L, "Devolucion por etapas");
-        service.receive("admin@example.com", 10L, receipt(1, 1));
-        assertEquals(4, product.getStockProduct());
         service.receive("admin@example.com", 10L, receipt(1, 1));
         assertEquals(4, product.getStockProduct());
         var item = order.getItemsOrder().get(0);
@@ -222,14 +221,11 @@ class PhysicalReturnTests {
                 BusinessConflictException.class,
                 () -> service.requireItemRefundReady(order, item, 2));
         assertThrows(BusinessConflictException.class, () -> service.requireRefundReady(order));
-        service.receive("admin@example.com", 10L, receipt(2, 1));
+        assertThrows(BusinessConflictException.class,
+                () -> service.receive("admin@example.com", 10L, receipt(2, 1)));
         assertEquals(4, product.getStockProduct());
         assertEquals(1, saved.getItems().size());
-        assertDoesNotThrow(() -> service.requireItemRefundReady(order, item, 2));
-        assertDoesNotThrow(() -> service.requireRefundReady(order));
-        assertThrows(
-                InvalidRequestException.class,
-                () -> service.receive("admin@example.com", 10L, receipt(1, 1)));
+        assertEquals(1, saved.getItems().get(0).getReceivedQuantity());
     }
 
     @Test

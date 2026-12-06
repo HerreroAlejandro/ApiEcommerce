@@ -5,7 +5,7 @@ En ese caso, la devolución de dinero se realiza fuera de la API y ADMIN la regi
 `POST /admin/store-sales/{orderId}/refund`, según [STORE_SALES.md](STORE_SALES.md).
 Los reembolsos online siguen el endpoint de pagos de Mercado Pago descrito abajo.
 
-Se admiten recepciones parciales acumuladas por articulo. El reembolso total exige recibir todos los articulos fisicos que debian entregarse (o registrar una excepcion). El reembolso online parcial solo exige las unidades elegidas. En pedidos mixtos, el parcial revoca solo los digitales seleccionados; el total revoca todo el acceso digital.
+Se confirma una recepción por devolución, con cantidades por artículo. El reembolso total exige recibir todos los artículos físicos que debían entregarse o registrar una excepción. El reembolso parcial online exige las unidades elegidas. En pedidos mixtos, el parcial revoca el acceso a los digitales seleccionados y el total revoca todo el acceso digital.
 
 ## Antes del envío
 
@@ -36,7 +36,10 @@ El pedido conserva `SHIPPED` o `DELIVERED`. Una devolución física se registra 
    }
    ```
 
-   Incluí las líneas recibidas, sin duplicados. Las cantidades son acumuladas: recibir una unidad y luego otra se registra primero como 1 y después como 2. Podés omitir líneas que todavía no llegaron. No se puede superar la cantidad que debía entregarse, descontando las unidades excluidas antes del envío. `orderItemId` es el identificador del artículo **de la orden**, no el del producto. La cantidad que vuelve a stock puede ser cero y nunca superar la recibida. Las cantidades quedan registradas. Repetir la misma recepción no repone stock otra vez. Una recepción posterior agrega solo el incremento al stock; las cantidades acumuladas no pueden disminuir y no se puede reclasificar como vendible una unidad ya registrada como no vendible.
+   Cargá todas las unidades recibidas antes de confirmar. Usá el `orderItemId`
+   de la línea del pedido. Las unidades recibidas tienen como máximo las que
+   debían entregarse. Las unidades que vuelven al stock pueden ser cero y tienen
+   como máximo las recibidas. Al confirmar, la recepción queda cerrada.
 
 3. ADMIN solicita el reembolso por el endpoint de pagos existente. La recepción no mueve dinero por sí sola. Se devuelve todo el importe restante de ese pago, incluido el envío cobrado si lo hubiera. Actualmente el envío está configurado en cero. La confirmación se verifica con Mercado Pago.
 
@@ -63,15 +66,11 @@ Esta excepción queda como `WAIVED`, con fecha, responsable y motivo. No repone 
 - Los bloqueos siguen el orden pedido → productos ordenados por ID, igual que el checkout. Recepción y reposición están en una misma transacción.
 - El historial de solicitud, recepción y excepción queda auditado. Reintentos no cambian el motivo original ni duplican la resolución.
 
-## Base de datos y pruebas
-
-El script manual `src/main/resources/db/manual/2026-11-10-physical-returns.sql` crea `physical_returns` y `physical_return_lines` en el esquema existente. No ejecuta reembolsos ni modifica el stock histórico. No fue ejecutado desde Codex.
-
-Las pruebas usan repositorios y Mercado Pago simulados. Falta probar la migración, los bloqueos reales y el recorrido de reembolso en sandbox con una base aislada.
+## Reembolso por unidades
 
 Para devolver dinero por unidades seleccionadas, usar
 `POST /admin/payments/{paymentId}/refund/items`, según [PAYMENTS.md](PAYMENTS.md).
-La recepción acumulada debe cubrir esas unidades más las ya solicitadas de esa
+La recepción registrada debe cubrir esas unidades más las ya solicitadas de esa
 misma línea; una unidad recibida no permite reembolsar dos veces. Las unidades
 excluidas antes del envío no requieren recepción física. Recibir artículos nunca
 cambia automáticamente el estado del cobro ni llama a Mercado Pago.

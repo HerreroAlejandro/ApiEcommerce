@@ -34,6 +34,7 @@ import com.api.crud.services.PaymentRefundService;
 import com.api.crud.services.PaymentService;
 import com.api.crud.services.PhysicalReturnService;
 import com.api.crud.services.StoreSaleService;
+import com.api.crud.services.UserRoleService;
 import com.api.crud.services.UserService;
 
 import org.junit.jupiter.api.*;
@@ -194,6 +195,7 @@ class OrderSecurityTests {
             when(jwt.extractUsername(anyString())).thenReturn("actor@example.com");
             when(jwt.extractRoles("client")).thenReturn(List.of("CLIENT"));
             when(jwt.extractRoles("support")).thenReturn(List.of("SUPPORT"));
+            when(jwt.extractRoles("seller")).thenReturn(List.of("SELLER"));
             when(jwt.extractRoles("admin")).thenReturn(List.of("ADMIN"));
             return jwt;
         }
@@ -297,6 +299,11 @@ class OrderSecurityTests {
         AdminUserController adminUserController() {
             return new AdminUserController();
         }
+
+        @Bean
+        UserRoleService userRoleService() {
+            return mock(UserRoleService.class);
+        }
     }
 
     @BeforeEach
@@ -357,7 +364,7 @@ class OrderSecurityTests {
     }
 
     @Test
-    void storeSalesRequireStaffAndRecordingARefundRequiresAdmin() throws Exception {
+    void storeSalesRequireSellerOrAdminAndRecordingARefundRequiresAdmin() throws Exception {
         String body =
                 "{\"reference\":\"5e87d37f-1873-41af-abdf-d88acc762dc9\","
                     + "\"deliveryMethod\":\"STORE_PICKUP\",\"deliveredImmediately\":true,\"paymentMethod\":\"CASH\",\"amountPaid\":100.00,\"reason\":\"Venta"
@@ -373,7 +380,12 @@ class OrderSecurityTests {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(body))
                 .andExpect(status().isForbidden());
-        for (String role : List.of("support", "admin")) {
+        mvc.perform(post("/admin/store-sales")
+                        .header("Authorization", "Bearer support")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden());
+        for (String role : List.of("seller", "admin")) {
             mvc.perform(
                             post("/admin/store-sales")
                                     .header("Authorization", "Bearer " + role)

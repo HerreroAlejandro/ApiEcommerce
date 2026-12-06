@@ -9,10 +9,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 
 @Configuration
-@Order(1)
 public class DataInitializer {
 
     @Bean
+    @Order(1)
     CommandLineRunner initRoles(RoleDao roleDao) {
         return args -> {
             createRoleIfNotExists(roleDao, "ADMIN");

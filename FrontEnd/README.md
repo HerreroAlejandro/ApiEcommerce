@@ -11,7 +11,7 @@ Desde la raiz del repositorio:
 
 ```powershell
 cd FrontEnd
-npm.cmd install
+npm.cmd ci
 npm.cmd run dev
 ```
 
@@ -19,8 +19,8 @@ Abrir **http://localhost:5173**. El puerto se mantiene fijo para coincidir con
 CORS del backend. No usar 127.0.0.1 como direccion del navegador sin agregarlo
 antes a los origenes permitidos del backend.
 
-Levantar el backend por separado en http://localhost:8080, con la configuracion
-de pruebas que venimos usando. El frontend muestra un error recuperable si no
+Levantar el backend por separado en http://localhost:8080 siguiendo
+[la guía de instalación](../BackEnd/README.md). El frontend muestra un error recuperable si no
 encuentra la API; no introduce productos o pedidos ficticios en la aplicacion.
 
 ## Configuracion

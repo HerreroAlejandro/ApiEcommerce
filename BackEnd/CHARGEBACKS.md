@@ -120,10 +120,6 @@ esto no ejecuta un segundo reembolso ni cambia CHARGED_BACK.
 
 ## Base y validacion
 
-Migracion: src/main/resources/db/manual/2026-11-11-chargebacks.sql, preparada
-durante esta pasada. No se ejecuto contra la base del usuario. Revisar el esquema
-antes, porque Hibernate puede haber agregado ya columnas o tablas.
-
 Las pruebas cubren identidad, permisos, casos repetidos, resoluciones viejas,
 liberacion de reserva, pagos duplicados, reembolsos posteriores y descargas
 consumidas. No reemplazan pruebas del proveedor ni concurrencia con MySQL real.

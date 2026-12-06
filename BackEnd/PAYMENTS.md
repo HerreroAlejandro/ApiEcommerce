@@ -48,15 +48,7 @@ backend exige además firma secreta y URL de notificaciones al iniciar.
 
 ## Base de datos
 
-El script `src/main/resources/db/manual/2026-11-08-mercadopago-payments.sql`
-actualiza la base existente, seleccionada en MySQL. No crea otro schema.
-Crea payment_checkouts y payments si faltan; adapta columnas existentes aunque
-Hibernate ya haya creado parte de la estructura con ddl-auto=update.
-No borra órdenes ni inventa pagos históricos. Se conserva cualquier columna
-preferenceId anterior, pero no se copia a providerOrderId porque son recursos
-distintos. Checkouts antiguos sin requestBody no deben reutilizarse para una
-compra nueva: requieren revisar su situación antes de migrar. Para las pruebas
-actuales usá órdenes nuevas.
+Flyway crea las tablas de pagos y reembolsos con el [esquema inicial](README.md#instalación-desde-una-base-vacía).
 
 payment_checkouts guarda la referencia local, el ID ORD... de Mercado Pago,
 el importe, la moneda, el vendedor, el vencimiento y la solicitud original.
@@ -160,10 +152,6 @@ Para el pago principal de un pedido físico ya enviado o entregado, primero debe
 registrarse la recepción de la devolución o una excepción administrativa con motivo.
 Los pagos duplicados no exigen devolver la compra original. El flujo, los endpoints
 y las cantidades que vuelven a stock se describen en [RETURNS.md](RETURNS.md).
-
-Aplicá `src/main/resources/db/manual/2026-11-10-payment-refunds.sql` en la misma
-base de datos. Solo agrega payment_refunds y tolera que Hibernate ya la haya
-creado. No modifica usuarios ni genera movimientos en Mercado Pago.
 
 Con JWT de ADMIN (no el Access Token de Mercado Pago), enviá:
 
@@ -312,19 +300,8 @@ financiera, pero no inventa un resultado exitoso para un intento distinto. En
 ese caso el historial puede conservar un intento no confirmado y la solicitud
 estar CONFIRMED; no se permite enviar otro reembolso por esa diferencia.
 
-Migración adicional: `src/main/resources/db/manual/2026-11-11-refund-attempts.sql`.
-Agrega la tabla de intentos, copia los reembolsos históricos conservando sus UUID
-y enlaza el intento actual. Requiere las migraciones anteriores. Si Hibernate ya
-creó columnas o la tabla, ejecutar solo el DDL faltante, pero no omitir la copia
-de datos. La API bloquea el despacho de un reembolso antiguo sin historial
-migrado en lugar de generar otra clave. El script no se ejecutó desde Codex.
-
 Esta etapa cubre los intentos del reembolso online por el importe restante.
 Los reembolsos parciales por articulo se describen a continuacion. El seguimiento y la resolucion verificada de contracargos se describen en CHARGEBACKS.md.
-
-Migración: `src/main/resources/db/manual/2026-11-11-refund-rejections.sql`.
-Agrega el estado y los tres campos; inspeccionar primero la tabla si Hibernate ya
-la actualizó. El script no se ejecutó desde Codex ni devuelve dinero por sí mismo.
 
 No hay saldo a favor, transferencia de pagos entre órdenes ni cambios a UserModel.
 
@@ -417,10 +394,6 @@ La confirmación financiera de la solicitud y la del intento individual siguen
 siendo distintas: el dinero devuelto puede resolver la solicitud, pero solo una
 referencia REF verificada confirma que ese intento concreto lo devolvió.
 
-Migración pendiente de ejecutar: `src/main/resources/db/manual/2026-11-11-item-refunds.sql`.
-Permite varias solicitudes por pago, crea sus líneas y los contadores históricos.
-Inspeccionar antes el esquema si Hibernate ya creó columnas. El script no mueve dinero.
-
 Este endpoint corresponde a pagos online de Mercado Pago. La venta presencial
 con efectivo/terminal mantiene por ahora su registro de reembolso total.
 Los parciales inesperados desde otros canales siguen sujetos
@@ -476,18 +449,6 @@ Si falta su contenido historico, la transaccion no fuerza una recuperacion.
 El cambio de REVIEW a un estado utilizable genera PAYMENT_REVIEW_RESOLVED en
 order_change_audit. Repetir una notificacion ya resuelta no agrega otro cierre
 ni vuelve a habilitar intentos de descarga.
-
-Migracion: `src/main/resources/db/manual/2026-11-12-payment-review-recovery.sql`.
-No se ejecuto contra la base del usuario. Si Hibernate ya creo acceptedAt,
-omitir el ALTER y ejecutar solo el backfill conservador. Este backfill reconoce
-compras actualmente pagadas con datos compatibles; no inventa una aceptacion
-para registros viejos que ya estan en REVIEW sin evidencia suficiente.
-Esos registros permanecen bloqueados para revision de su historial.
-Verificacion de esta pasada: 278 pruebas locales aprobadas, sin fallos ni errores.
-Se excluyo CrudApplicationTests para no iniciar la aplicacion con base/correo
-reales. Mercado Pago se simulo; no se movio dinero ni se ejecuto la migracion.
-En el backfill, acceptedAt toma la observacion verificada de una compra pagada;
-no reconstruye una fecha original que no haya quedado registrada.
 
 ## Reintentar un pago rechazado
 

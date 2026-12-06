@@ -1,5 +1,42 @@
 # E-Commerce REST API
 
+## Instalación desde una base vacía
+
+Requiere Java 17 o superior. La base y sus credenciales deben estar disponibles
+antes de iniciar el backend.
+
+1. Creá una base MySQL 8 vacía con `utf8mb4` y collation `utf8mb4_0900_ai_ci`. Flyway aplicará
+   [el esquema inicial](src/main/resources/db/migration/V1__initial_schema.sql)
+   al arrancar.
+2. Configurá las variables del backend en PowerShell, en la misma terminal
+   desde la que lo vas a iniciar. Usá el nombre de la base que creaste.
+
+   ```powershell
+   $env:DB_URL = 'jdbc:mysql://localhost/ecommerce?useSSL=false&allowPublicKeyRetrieval=true'
+   $env:ORDER_SHIPPING_FLAT_RATE = '0'
+   ```
+
+   Configurá también `DB_USERNAME`, `DB_PASSWORD`, `JWT_ECO`,
+   `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `MAIL_USERNAME` y `MAIL_PASSWORD`.
+   Podés definir `ADMIN_FIRST_NAME` y `ADMIN_LAST_NAME` para el primer usuario
+   administrador. El remitente usa `MAIL_USERNAME` por defecto y admite
+   `MAIL_FROM` si tu proveedor de correo autoriza otro remitente.
+   Para probar pagos, seguí [la configuración de Mercado Pago](PAYMENTS.md).
+3. Desde `BackEnd`, ejecutá `.\mvnw.cmd spring-boot:run`.
+   Flyway aplica las migraciones pendientes y las registra en `flyway_schema_history`.
+   Hibernate valida el esquema resultante y la aplicación crea los roles y el
+   usuario administrador si faltan.
+
+Para seguir usando una base local anterior que se creó con Hibernate o por
+importación manual, configurá `DB_FLYWAY_ENABLED=false` para esa ejecución.
+Si esa base de desarrollo todavía depende de Hibernate para actualizar su
+estructura, configurá también `DB_DDL_AUTO=update`. Para instalaciones nuevas,
+dejá los valores por defecto.
+
+Cada cambio posterior del esquema se agrega como un script nuevo en
+`src/main/resources/db/migration`, por ejemplo `V2__agregar_columna.sql`.
+Conservá sin cambios los scripts que ya se aplicaron.
+
 REST API developed with Java and Spring Boot for an e-commerce platform.
 
 The project is designed to support the sale of both physical and digital products, including product management, user accounts, shopping carts and orders.
@@ -226,11 +263,6 @@ authVersion in the same transaction as the change. Existing sessions are then
 rejected; log in again to get a new token. Legacy tokens lacking authVersion are
 also rejected. Replacing JWT_ECO invalidates tokens signed with the previous key.
 
-For an existing database, review/apply
-src/main/resources/db/manual/2026-11-08-auth-version.sql if users.authVersion does
-not exist. It initializes existing users to zero. This change does not execute
-database migrations automatically.
-
 ## Account lifecycle
 
 UserModel now stores one AccountStatus: ACTIVE, DEACTIVATED (voluntary departure)
@@ -267,14 +299,6 @@ GET /admin/users/{id}/status-history in AdminUserController is available to ADMI
 (default 10, maximum 100), ordered newest first. AccountStatusAuditResponseDTO
 contains actor, target user, old/new status, source, reason and timestamp. Account
 recovery records EMAIL_RECOVERY without storing a token in the audit.
-
-Before starting this version against an existing database, run/review
-src/main/resources/db/manual/2026-11-08-account-status.sql. It maps legacy active
-users to ACTIVE and inactive users to BLOCKED because their original reason is
-unknown. Review inactive accounts individually; ADMIN can unblock as appropriate.
-It adds users.status and users.version. Do not rely on ddl-auto=update to migrate
-the boolean into enum values. The legacy active column can be removed separately
-after verification. No database migration is executed by this change automatically.
 
 ## Orders workflow
 
@@ -334,12 +358,6 @@ address, carrier and tracking number; SHIPPED/DELIVERED transitions record their
 respective timestamps. Corrections while SHIPPED preserve the dispatch timestamp;
 DELIVERED tracking is read-only. Tracking is manual, without a carrier integration.
 
-Apply `src/main/resources/db/manual/2026-11-08-order-shipping.sql` to an existing
-database before startup, checking for columns Hibernate may already have added.
-It preserves previous totals as product subtotals and defaults historical shipping
-to zero. Review actual addresses/tracking for legacy physical orders still to be
-shipped; historical delivery data cannot be inferred from current profiles.
-
 Digital products allow one unit per product in a cart/order. Checkout snapshots
 the digital source in `OrderItem.digitalDownloadLink`; later catalog edits or
 deactivation do not replace the purchased source. Licenses are not delivered by
@@ -355,36 +373,27 @@ Digital delivery routes:
   in `X-Download-Token`, in addition to the JWT Authorization header.
 - `GET /admin/digital-deliveries/order/{orderId}`: ADMIN/SUPPORT inspection.
 - `POST /admin/digital-deliveries/{id}/reopen`: ADMIN/SUPPORT, JSON `reason`.
+- `POST /admin/digital-deliveries/{id}/confirm`: ADMIN/SUPPORT records receipt
+  confirmed by the buyer, with a JSON `reason`.
 
-The permission is stored only as SHA-256. Issuing another permission replaces the
-old one; expiration without use does not consume the download right. Claiming a
-valid permission atomically marks the delivery USED before transfer begins. All
-claims, reopenings and payment/refund operations lock the order before the
-delivery, so concurrent claims cannot both succeed. An interrupted transfer or
-upstream failure after claim still consumes that attempt. Support may reopen a
-USED, still-paid delivery with a reason; refunded rights cannot be reopened.
-Attempt count/time and reopening actions are retained in the audit. A refund
-cannot erase a file already received or stop an already claimed transfer.
+Each item allows two downloads for seven days after access is enabled. The token
+is stored as a SHA-256 hash. Each token is single-use, and a newer token replaces
+the previous one. The server reserves an attempt before sending the file and
+restores it if the transfer fails. Once all items in a digital-only order have
+a recorded delivery, the order is marked DELIVERED. Staff can reopen an expired
+or exhausted paid delivery for one extra download. A refund blocks future
+downloads. The customer keeps any file already received.
 
 Files are proxied through the backend without exposing the source URL. Set
 `DIGITAL_DOWNLOAD_ALLOWED_HOSTS` to a comma-separated list of exact, trusted HTTPS
-hosts before enabling downloads (empty by default). Sources must be direct file
-URLs, not HTML pages or redirects; no provider-specific login or signing adapter
-is included. The upstream source must remain usable by the server. Use private
-storage or unguessable protected origins; never place sources in public DTOs.
-Only trusted hosts belong in the allowlist; arbitrary customer-controlled hosts
-must not be allowed. Local/private destinations, credentials in URLs, redirects
-and non-HTTPS sources are rejected. Token lifetime defaults to fifteen minutes via
+hosts before enabling downloads (empty by default). The upstream source must
+return the file without an interactive login. Supported Google Drive share links
+are converted to download URLs. The backend validates every redirect against the
+same HTTPS and trusted host rules. Local/private destinations and credentials
+in URLs are rejected. Token lifetime defaults to fifteen minutes via
 `DIGITAL_DOWNLOAD_TOKEN_MINUTES`; file limit defaults to 100 MiB via
 `DIGITAL_DOWNLOAD_MAX_BYTES`. Transfers have connect/read timeouts. HEAD and Range
-requests cannot consume a permission; retries/resume require staff reopening.
-
-Apply `src/main/resources/db/manual/2026-11-08-digital-deliveries.sql` before
-starting against an existing database, first checking whether Hibernate has
-already changed the schema. For legacy digital orders, review the actual
-purchased source and any prior delivery before initializing rights; the script
-documents the optional manual backfill. Current catalog URLs cannot reconstruct
-historical purchased content automatically.
+requests cannot consume a permission.
 
 Unpaid orders reserve inventory for 30 minutes by default. Set
 `ORDER_RESERVATION_MINUTES` to a positive number of minutes to change this period.
@@ -405,14 +414,7 @@ successful payment made before expiry prevents automatic expiration. EXPIRED is
 an automatic state; it cannot be assigned through the manual status endpoint.
 Expired orders and their items remain available in history.
 
-Automatic expiration writes an EXPIRE audit with a null `actorUserId` to identify
-a system action. Before starting this version against an existing MySQL database,
-apply `src/main/resources/db/manual/2026-11-08-order-expiration.sql`, checking the
-current schema first if Hibernate has already updated it. The script adds the
-deadline/index, extends the order status enum, allows null audit actors and
-backfills pending unpaid orders. Set its reservation period to match the app.
-Legacy pending orders without a stored deadline also use purchase date plus the
-configured reservation period, so they do not reserve inventory indefinitely.
+Automatic expiration writes an EXPIRE audit with a null `actorUserId`.
 
 Users are deactivated rather than physically deleted. The former administrative
 DeleteUserById endpoint and deletion methods have been removed. User-to-order

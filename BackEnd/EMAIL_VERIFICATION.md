@@ -57,11 +57,6 @@ no levanta bloqueos ni desactivaciones. Recuperar la contrasena no verifica el
 correo ni activa la cuenta; la recuperacion de cuenta sigue siendo un flujo
 separado para cuentas desactivadas.
 
-El script `src/main/resources/db/manual/2026-11-12-email-verification.sql` prepara
-los enums de usuario/auditoria, el indicador y la tabla de tokens. Inspeccionar el
-esquema antes de ejecutarlo: ddl-auto=update puede haber creado parte de la
-estructura. Este cambio no ejecuta SQL automaticamente contra MySQL.
-
 ## Disponibilidad de productos
 
 El detalle publico agrega `stockProduct`: entero para fisicos, null para digitales.

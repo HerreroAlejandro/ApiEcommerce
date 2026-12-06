@@ -218,7 +218,7 @@ class StoreSaleTests {
     @Test
     void paidPickupWaitsForCollectionAndDoesNotRequireShippingTracking() {
         var request = request(false);
-        cashier.setRoles(Set.of(new Role("SUPPORT")));
+        cashier.setRoles(Set.of(new Role("SELLER")));
         service.create("operator@example.com", request);
         assertEquals(OrderStatus.CONFIRMED, saved.getOrderStatus());
         assertNull(saved.getStoreSale().getDeliveredAt());

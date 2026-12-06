@@ -9,6 +9,7 @@ import com.api.crud.services.DigitalFileGateway;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.http.ContentDisposition;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -42,9 +43,9 @@ class DigitalFileGatewayTests {
         gateway(connection).stream(
                 new DownloadGrant(20L, "https://example.com/secret.zip"), response);
         assertArrayEquals(new byte[] {1, 2, 3}, response.getContentAsByteArray());
-        assertEquals(
-                "attachment; filename=\"download-20.zip\"",
-                response.getHeader("Content-Disposition"));
+        var disposition = ContentDisposition.parse(response.getHeader("Content-Disposition"));
+        assertEquals("attachment", disposition.getType());
+        assertEquals("download-20.zip", disposition.getFilename());
         assertEquals("no-store, private", response.getHeader("Cache-Control"));
         assertNull(response.getHeader("Location"));
         verify(connection).setInstanceFollowRedirects(false);

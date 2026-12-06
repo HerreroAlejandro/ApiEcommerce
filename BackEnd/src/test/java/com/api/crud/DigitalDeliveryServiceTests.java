@@ -15,9 +15,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -53,6 +55,7 @@ class DigitalDeliveryServiceTests {
                         users,
                         new ModelMapperConfig().modelMapper(),
                         files);
+        ReflectionTestUtils.setField(service, "events", mock(ApplicationEventPublisher.class));
         buyer = new UserModel();
         buyer.setId(7L);
         buyer.setRoles(Set.of(new Role("CLIENT")));
@@ -114,16 +117,19 @@ class DigitalDeliveryServiceTests {
         assertEquals(delivery.getTokenExpiresAt(), token.getExpiresAt());
         var grant = service.claim("buyer@example.com", 20L, token.getToken());
         assertEquals(item.getDigitalDownloadLink(), grant.sourceUrl());
-        assertEquals(DigitalDeliveryStatus.USED, delivery.getStatus());
+        assertEquals(DigitalDeliveryStatus.AVAILABLE, delivery.getStatus());
         assertEquals(1, delivery.getAttemptCount());
         assertNull(delivery.getTokenHash());
         assertThrows(
                 BusinessConflictException.class,
                 () -> service.claim("buyer@example.com", 20L, token.getToken()));
-        assertThrows(
-                BusinessConflictException.class,
-                () -> service.issueToken("buyer@example.com", 20L));
         verify(workflow).saveAudit(any());
+        var second = service.issueToken("buyer@example.com", 20L);
+        service.claim("buyer@example.com", 20L, second.getToken());
+        assertEquals(2, delivery.getAttemptCount());
+        assertEquals(DigitalDeliveryStatus.USED, delivery.getStatus());
+        assertThrows(BusinessConflictException.class,
+                () -> service.issueToken("buyer@example.com", 20L));
     }
 
     @Test
@@ -134,25 +140,27 @@ class DigitalDeliveryServiceTests {
         when(users.getUserByEmail("admin@example.com")).thenReturn(Optional.of(admin));
         var first = service.issueToken("buyer@example.com", 20L);
         service.claim("buyer@example.com", 20L, first.getToken());
+        var second = service.issueToken("buyer@example.com", 20L);
+        service.claim("buyer@example.com", 20L, second.getToken());
         LocalDateTime firstAttempt = delivery.getAttemptedAt();
         service.reopen("admin@example.com", 20L, "Descarga interrumpida");
         assertNull(delivery.getTokenHash());
         assertNull(delivery.getTokenExpiresAt());
         assertEquals(firstAttempt, delivery.getAttemptedAt());
-        assertEquals(1, delivery.getAttemptCount());
+        assertEquals(2, delivery.getAttemptCount());
         assertThrows(
                 BusinessConflictException.class,
                 () -> service.claim("buyer@example.com", 20L, first.getToken()));
         var replacement = service.issueToken("buyer@example.com", 20L);
         assertNotEquals(first.getToken(), replacement.getToken());
         service.claim("buyer@example.com", 20L, replacement.getToken());
-        assertEquals(2, delivery.getAttemptCount());
+        assertEquals(3, delivery.getAttemptCount());
         assertEquals(DigitalDeliveryStatus.USED, delivery.getStatus());
-        verify(workflow, times(3)).saveAudit(any());
+        verify(workflow, times(4)).saveAudit(any());
     }
 
     @Test
-    void interruptedTransferConsumesAttemptAndRequiresAdministrativeReopening() throws Exception {
+    void interruptedTransferRestoresAttemptAndInvalidatesTheToken() throws Exception {
         var token = service.issueToken("buyer@example.com", 20L);
         DigitalDeliveryController controller = new DigitalDeliveryController(service, files);
         var auth = new UsernamePasswordAuthenticationToken("buyer@example.com", null);
@@ -167,11 +175,10 @@ class DigitalDeliveryServiceTests {
                                 new MockHttpServletRequest(
                                         "GET", "/digital-deliveries/20/download"),
                                 new MockHttpServletResponse()));
-        assertEquals(DigitalDeliveryStatus.USED, delivery.getStatus());
-        assertEquals(1, delivery.getAttemptCount());
-        assertThrows(
-                BusinessConflictException.class,
-                () -> service.issueToken("buyer@example.com", 20L));
+        assertEquals(DigitalDeliveryStatus.AVAILABLE, delivery.getStatus());
+        assertEquals(0, delivery.getAttemptCount());
+        assertNull(delivery.getTokenHash());
+        assertNotEquals(token.getToken(), service.issueToken("buyer@example.com", 20L).getToken());
     }
 
     @Test
@@ -291,10 +298,10 @@ class DigitalDeliveryServiceTests {
         support.setRoles(Set.of(new Role("SUPPORT")));
         when(users.getUserByEmail("support@example.com")).thenReturn(Optional.of(support));
         delivery.setStatus(DigitalDeliveryStatus.USED);
-        delivery.setAttemptCount(1);
+        delivery.setAttemptCount(2);
         service.reopen("support@example.com", 20L, "Conexion interrumpida");
         assertEquals(DigitalDeliveryStatus.AVAILABLE, delivery.getStatus());
-        assertEquals(1, delivery.getAttemptCount());
+        assertEquals(2, delivery.getAttemptCount());
         verify(workflow).saveAudit(any());
         delivery.setStatus(DigitalDeliveryStatus.USED);
         order.setPaymentStatus(PaymentStatus.REFUNDED);
@@ -357,7 +364,8 @@ class DigitalDeliveryServiceTests {
         delivery.setStatus(DigitalDeliveryStatus.REVOKED);
         delivery.setAttemptCount(1);
         service.restorePaidOrderAccess(order);
-        assertEquals(DigitalDeliveryStatus.USED, delivery.getStatus());
+        assertEquals(DigitalDeliveryStatus.AVAILABLE, delivery.getStatus());
+        assertEquals(1, delivery.getAttemptCount());
         delivery.setStatus(DigitalDeliveryStatus.REVOKED);
         item.setRefundRequestedQuantity(1);
         service.restorePaidOrderAccess(order);
