@@ -69,12 +69,6 @@ The project is designed to support the sale of both physical and digital product
 - ModelMapper
 - JavaMail / SMTP
 
-## Project Status
-
-🚧 **Under construction**
-
-The API is currently under development. Some features are implemented and functional, while others are still being tested and improved.
-
 ## Authentication
 
 The API uses JWT tokens for authentication and role-based authorization.
