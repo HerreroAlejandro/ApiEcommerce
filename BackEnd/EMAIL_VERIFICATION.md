@@ -19,8 +19,8 @@ Confirmar: `POST /users/email-verification/confirm`, Content-Type application/js
 
 Un token valido activa exclusivamente una cuenta pendiente y registra la
 transicion en la auditoria. Vencido, usado, reemplazado, inexistente o asociado a
-una cuenta bloqueada/desactivada devuelve 400. El futuro front debe pedir
-confirmacion y ejecutar este POST; abrir un enlace por GET no activa la cuenta.
+una cuenta bloqueada/desactivada devuelve 400. La pantalla de verificación pide
+confirmación antes de ejecutar este POST. Abrir el enlace solo muestra la pantalla.
 
 Reenviar: `POST /users/email-verification/resend`, Content-Type application/json:
 
@@ -35,13 +35,13 @@ inicial. Los contadores persisten en la base. Una solicitud limitada no envia
 correo ni invalida el token vigente. El limite general por IP/registro/login
 sigue pendiente y no es reemplazado por este control.
 
-## Futuro enlace al frontend
+## Enlace de verificación en el frontend
 
-Sin configuracion adicional el correo contiene el token para las pruebas actuales.
-Cuando exista la pantalla, configurar por ejemplo:
+El correo incluye el token si no configurás una URL. Para incluir un enlace a
+la pantalla de verificación, usá por ejemplo:
 
 ```text
-EMAIL_VERIFICATION_FRONTEND_URL=http://localhost:5173/verify-email
+EMAIL_VERIFICATION_FRONTEND_URL=http://localhost:5173/verificar-correo
 ```
 
 Se enviara ese enlace con `?token=...`. Debe ser una URL HTTP/HTTPS sin parametros,

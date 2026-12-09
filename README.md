@@ -8,7 +8,7 @@ Aplicación de comercio electrónico para vender productos físicos y digitales.
 - **Pedidos e inventario.** Reserva de stock al crear un pedido, liberación al vencer o cancelar y seguimiento de envíos físicos.
 - **Pagos.** Checkout Pro de Mercado Pago con Orders API, confirmación por webhook y verificación manual desde el pedido. Reembolsos totales o parciales y seguimiento de contracargos.
 - **Entregas digitales.** Descarga desde el pedido con permisos de un solo uso, plazo de acceso y rehabilitación administrativa.
-- **Administración.** Gestión de productos, usuarios y roles. Ventas presenciales, devoluciones físicas e historial de operaciones.
+- **Administración.** Gestión de productos, carritos, usuarios y roles. Cola de pedidos, ventas presenciales, devoluciones físicas e historial de operaciones.
 
 ## Tecnologías
 

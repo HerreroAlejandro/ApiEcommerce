@@ -46,7 +46,7 @@ The project is designed to support the sale of both physical and digital product
 - User registration and authentication
 - JWT-based authentication
 - Role-based authorization
-- ADMIN, SUPPORT and CLIENT roles
+- ADMIN, SUPPORT, SELLER and CLIENT roles
 - Product management
 - Support for physical and digital products
 - Shopping cart management
@@ -77,6 +77,7 @@ Available roles:
 
 - `ADMIN`
 - `SUPPORT`
+- `SELLER`
 - `CLIENT`
 
 ## Architecture
@@ -101,8 +102,6 @@ The project follows a layered architecture separating:
 - DTOs
 - Configuration
 - Security
-
-More documentation and examples will be added as the project progresses.
 
 ## Shopping cart behavior
 
@@ -300,9 +299,8 @@ Online payment integration and setup are documented in [PAYMENTS.md](PAYMENTS.md
 
 Physical delivery uses one shipment per order. Set `ORDER_SHIPPING_FLAT_RATE` to
 the nonnegative fixed delivery amount (up to two decimal places, in the same
-monetary unit as product prices). There is no implicit free-shipping default:
-physical checkout and `GET /orders/shipping-rate` return 503 until the rate is
-configured. Set it explicitly to `0` for free shipping. Negative, malformed or
+monetary unit as product prices). The default is `0` for free shipping.
+`GET /orders/shipping-rate` returns the configured amount. Negative, malformed or
 out-of-range configured rates prevent startup.
 
 `POST /orders/createOrder` accepts this body for physical or mixed carts:
@@ -435,7 +433,7 @@ Client cancellation is allowed only for PENDING orders with PENDING or FAILED
 payment. It restores stock once; repeating cancellation is a no-op. Client lists
 support status/paymentStatus filters and page/size/sort parameters.
 
-ADMIN and SUPPORT can query GET /admin/orders and GET /admin/orders/{orderId}.
+ADMIN, SUPPORT and SELLER can query GET /admin/orders/getOrders and GET /admin/orders/{orderId}.
 The list returns OrderAdminListDTO and accepts email, status, paymentStatus,
 start/end (ISO datetime), page, size (maximum 100) and sort filters. Detail returns
 OrderAdminDetailDTO. Client responses omit buyer identity; list responses omit items.
@@ -444,16 +442,15 @@ Administrative PATCH routes:
 
 - /admin/orders/{orderId}/status: JSON status and reason.
 - /admin/orders/{orderId}/cancel: JSON reason.
-- /admin/orders/{orderId}/payment-status: JSON status and reason; ADMIN only.
 
-Order progression requires PAID: PENDING -> CONFIRMED -> SHIPPED -> DELIVERED.
-Digital-only orders go from CONFIRMED directly to DELIVERED. Administrative
-cancellation is limited to PENDING/CONFIRMED orders and requires any paid amount
-to be marked REFUNDED first. Shipped/delivered returns require a separate future flow.
-Manual payment transitions are PENDING -> PAID/FAILED, FAILED -> PENDING/PAID,
-and PAID -> REFUNDED, only before shipping. This legacy endpoint applies only to
-orders without an online checkout. Once a Mercado Pago checkout exists, manual
-payment changes are rejected and only verified provider confirmations update it.
+Physical orders progress from PENDING to CONFIRMED, SHIPPED and DELIVERED when
+the payment status is PAID or PARTIALLY_REFUNDED. Digital-only orders are marked
+DELIVERED when delivery has been recorded for each required item. For shipped
+or delivered merchandise, see [physical returns](RETURNS.md).
+
+Online payment updates use verified Mercado Pago data. ADMIN can request a
+verification with `POST /admin/orders/{orderId}/payments/sync`. In-store sales
+and their refunds use the endpoints described in [STORE_SALES.md](STORE_SALES.md).
 
 There is no exposed order-deletion endpoint. Order items are read-only:
 GET /order-items/{itemId} and GET /order-items/order/{orderId} require ownership
@@ -596,7 +593,6 @@ JWT and permissions. CORS is a browser policy, not a replacement for authorizati
 `X-Download-Token` is allowed for digital downloads, and `Content-Disposition`
 is exposed so JavaScript can read the download filename. Postman requests and
 Mercado Pago webhooks without an Origin header keep their existing behavior.
-No frontend project, endpoint or database migration is introduced by this setup.
 
 ## Registro con correo verificado
 
