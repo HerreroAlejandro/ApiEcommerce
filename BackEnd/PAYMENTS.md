@@ -33,7 +33,7 @@ Windows. No copies valores privados a application.properties ni al repositorio.
 | MP_LIVE_MODE | false en pruebas; true únicamente para producción |
 | MP_WEBHOOK_SECRET | Firma secreta obtenida al configurar Webhooks en Developers |
 | MP_NOTIFICATION_URL | URL HTTPS pública de tu API terminada en /payments/mercadopago/webhook |
-| MP_RETURN_URL | Página HTTPS de retorno del futuro frontend; opcional y sin parámetros |
+| MP_RETURN_URL | URL HTTPS del frontend en `/pago/resultado`. Es opcional y se configura sin parámetros. |
 
 Para una primera prueba sin Webhooks, se necesitan token, ID del vendedor,
 MP_ENABLED=true y MP_LIVE_MODE=false. El ID del vendedor puede consultarse con
