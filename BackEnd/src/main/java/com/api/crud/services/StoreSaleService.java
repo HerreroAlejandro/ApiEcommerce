@@ -38,6 +38,7 @@ public class StoreSaleService {
     private final ModelMapper mapper;
     private final ObjectMapper json;
     private final Validator validator;
+    private final InventoryService inventory;
 
     public StoreSaleService(
             StoreSaleDao sales,
@@ -49,7 +50,8 @@ public class StoreSaleService {
             PhysicalReturnService returns,
             ModelMapper mapper,
             ObjectMapper json,
-            Validator validator) {
+            Validator validator,
+            InventoryService inventory) {
         this.sales = sales;
         this.orders = orders;
         this.workflow = workflow;
@@ -60,6 +62,7 @@ public class StoreSaleService {
         this.mapper = mapper;
         this.json = json;
         this.validator = validator;
+        this.inventory = inventory;
     }
 
     private UserModel actor(String email, boolean adminOnly) {
@@ -144,20 +147,19 @@ public class StoreSaleService {
             order.setShippingCost(new BigDecimal("0.00"));
         }
         List<OrderItem> lines = new ArrayList<>();
-        Map<ProductPhysical, Integer> remaining = new LinkedHashMap<>();
+        Map<ProductPhysical, Integer> quantitiesToDeduct = new LinkedHashMap<>();
         BigDecimal subtotal = new BigDecimal("0.00");
         for (var item :
                 request.getItems().stream()
                         .sorted(Comparator.comparing(StoreSaleItemRequestDTO::getProductId))
                         .toList()) {
-            Product product = workflow.lockProduct(item.getProductId());
+            Product product = inventory.lockProduct(item.getProductId());
             if (!(product instanceof ProductPhysical physical))
                 throw new InvalidRequestException("La venta presencial admite productos fisicos");
             if (!product.isActive()) throw new BusinessConflictException("Producto desactivado");
             InputRules.price(product.getPriceProduct());
-            if (physical.getStockProduct() < item.getQuantity())
-                throw new InsufficientStockException("Stock insuficiente");
-            remaining.put(physical, physical.getStockProduct() - item.getQuantity());
+            inventory.requireAvailableStock(physical, item.getQuantity());
+            quantitiesToDeduct.put(physical, item.getQuantity());
             OrderItem line =
                     new OrderItem(order, product, item.getQuantity(), product.getPriceProduct());
             line.setProductName(product.getNameProduct());
@@ -179,14 +181,12 @@ public class StoreSaleService {
         if (request.isDeliveredImmediately()) details.setDeliveredAt(now);
         order.setStoreSale(details);
         order.setPurchaseDateOrder(now);
-        order.setPaymentStatus(PaymentStatus.PAID);
-        order.setOrderStatus(
-                request.isDeliveredImmediately() ? OrderStatus.DELIVERED : OrderStatus.CONFIRMED);
+        OrderTransitions.initializeStoreSale(order, request.isDeliveredImmediately());
         order.setItemsOrder(lines);
         order.setItemsSubtotal(subtotal);
         order.setTotalOrder(total);
         order.setStockDeducted(true);
-        remaining.forEach(ProductPhysical::setStockProduct);
+        quantitiesToDeduct.forEach(inventory::reserveLockedProduct);
         orders.saveOrder(order);
         workflow.flush();
         audit(order, actor, "STORE_SALE_PAID", request.getReason().trim());
@@ -212,7 +212,7 @@ public class StoreSaleService {
         details.setRefundedAt(LocalDateTime.now());
         details.setRefundedBy(actor.getId());
         details.setRefundReason(reason.trim());
-        order.setPaymentStatus(PaymentStatus.REFUNDED);
+        OrderTransitions.recordFullRefund(order);
         lifecycle.cancelRefundedOrder(order);
         for (OrderItem item : order.getItemsOrder()) {
             item.setRefundRequestedQuantity(item.getAmountOrderItem());

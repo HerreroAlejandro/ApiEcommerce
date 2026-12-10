@@ -27,7 +27,8 @@ import java.util.TreeSet;
 
 // hace las solicitudes a la API del proveedor.
 @Component
-public class MercadoPagoClient {
+public class MercadoPagoClient implements CheckoutGateway, CheckoutRequestFactory,
+        PaymentOrderReader, RefundGateway, ChargebackGateway {
 
     private static final Logger log = LoggerFactory.getLogger(MercadoPagoClient.class);
 
@@ -62,58 +63,61 @@ public class MercadoPagoClient {
         this.mapper = mapper;
     }
 
-    public CheckoutOrder createOrder(PaymentCheckout checkout) {
+    @Override
+    public CheckoutOrder createOrder(CheckoutRequest checkout) {
         properties.requireEnabled();
         JsonNode payload;
         try {
-            if (checkout.getRequestBody() == null) throw unavailable();
-            payload = mapper.readTree(checkout.getRequestBody());
+            if (checkout.body() == null) throw unavailable();
+            payload = mapper.readTree(checkout.body());
         } catch (IOException exception) {
             throw unavailable();
         }
-        JsonNode result = request("POST", "/v1/orders", payload, checkout.getReference());
+        JsonNode result = request("POST", "/v1/orders", payload, checkout.reference());
         String url = text(result, "checkout_url");
         if (url == null || !trustedCheckoutUrl(url)) throw unavailable();
         String id = requiredText(result, "id");
         requireOrderId(id);
         if (!"online".equals(requiredText(result, "type"))
                 || !"manual".equals(requiredText(result, "processing_mode"))
-                || id.startsWith("ORDTST") == checkout.isLiveMode()
-                || !checkout.getReference().equals(requiredText(result, "external_reference"))
-                || !checkout.getCollectorId().equals(requiredText(result, "user_id"))
-                || !checkout.getCurrency().equals(requiredText(result, "currency"))
-                || checkout.getAmount().compareTo(decimal(result, "total_amount")) != 0) {
+                || id.startsWith("ORDTST") == checkout.liveMode()
+                || !checkout.reference().equals(requiredText(result, "external_reference"))
+                || !checkout.collectorId().equals(requiredText(result, "user_id"))
+                || !checkout.currency().equals(requiredText(result, "currency"))
+                || checkout.amount().compareTo(decimal(result, "total_amount")) != 0) {
             throw unavailable();
         }
         return new CheckoutOrder(id, url);
     }
 
-    public String prepareOrderRequest(PaymentCheckout checkout) {
+    @Override
+    public String prepareOrderRequest(PaymentCheckout checkout, List<String> excludedPaymentTypes) {
         properties.requireEnabled();
-        return orderBody(checkout).toString();
+        return orderBody(checkout, excludedPaymentTypes).toString();
     }
 
-    public RefundReceipt refundPayment(PaymentRefund refund) {
+    @Override
+    public RefundReceipt refundPayment(RefundRequest refund) {
         properties.requireEnabled();
-        requireOrderId(refund.getProviderOrderId());
-        String paymentId = refund.getPayment().getProviderPaymentId();
-        if (!paymentId.matches("PAY[A-Z0-9]{1,61}") || refund.getAmount().signum() <= 0)
+        requireOrderId(refund.providerOrderId());
+        String paymentId = refund.paymentId();
+        if (!paymentId.matches("PAY[A-Z0-9]{1,61}") || refund.amount().signum() <= 0)
             throw unavailable();
         ObjectNode body = mapper.createObjectNode();
         body.putArray("transactions")
                 .addObject()
                 .put("id", paymentId)
-                .put("amount", refund.getAmount().toPlainString());
+                .put("amount", refund.amount().toPlainString());
         JsonNode response =
                 request(
                         "POST",
-                        "/v1/orders/" + refund.getProviderOrderId() + "/refund",
+                        "/v1/orders/" + refund.providerOrderId() + "/refund",
                         body,
-                        refund.getCurrentAttemptId());
-        if (!refund.getProviderOrderId().equals(requiredText(response, "id"))) throw unavailable();
+                        refund.attemptId());
+        if (!refund.providerOrderId().equals(requiredText(response, "id"))) throw unavailable();
         for (JsonNode result : response.path("transactions").path("refunds")) {
             if (paymentId.equals(text(result, "transaction_id"))
-                    && decimal(result, "amount").compareTo(refund.getAmount()) == 0) {
+                    && decimal(result, "amount").compareTo(refund.amount()) == 0) {
                 String id = requiredText(result, "id");
                 if (!id.matches("REF[A-Z0-9]{1,61}")) throw unavailable();
                 // Acceptance is not confirmation: GET Orders/webhook verifies the final state.
@@ -123,6 +127,7 @@ public class MercadoPagoClient {
         throw unavailable();
     }
 
+    @Override
     public VerifiedChargeback getChargeback(String caseId) {
         properties.requireEnabled();
         if (caseId == null || !caseId.matches("[0-9]{1,30}")) throw unavailable();
@@ -165,7 +170,7 @@ public class MercadoPagoClient {
         }
     }
 
-    ObjectNode orderBody(PaymentCheckout checkout) {
+    private ObjectNode orderBody(PaymentCheckout checkout, List<String> excludedPaymentTypes) {
         ObjectNode body = mapper.createObjectNode();
         body.put("type", "online");
         body.put("processing_mode", "manual");
@@ -200,7 +205,7 @@ public class MercadoPagoClient {
         body.put("external_reference", checkout.getReference());
         ObjectNode config = body.putObject("config");
         ArrayNode excluded = config.putObject("payment_method").putArray("not_allowed_types");
-        for (String type : excludedPaymentTypes()) excluded.add(type);
+        for (String type : excludedPaymentTypes) excluded.add(type);
         ObjectNode online = config.putObject("online");
         online.putObject("retries").put("allowed", true);
         if (!properties.getReturnUrl().isBlank()) {
@@ -212,7 +217,9 @@ public class MercadoPagoClient {
         return body;
     }
 
-    private synchronized List<String> excludedPaymentTypes() {
+    @Override
+    public synchronized List<String> getExcludedPaymentTypes() {
+        properties.requireEnabled();
         if (excludedTypes != null && methodsExpireAt.isAfter(Instant.now())) return excludedTypes;
         JsonNode methods = request("GET", "/v1/payment_methods", null, null);
         if (!methods.isArray()) throw unavailable();
@@ -228,6 +235,7 @@ public class MercadoPagoClient {
         return excludedTypes;
     }
 
+    @Override
     public VerifiedOrder getOrder(String id) {
         properties.requireEnabled();
         requireOrderId(id);
@@ -537,124 +545,5 @@ public class MercadoPagoClient {
 
     private ExternalServiceException unavailable() {
         return new ExternalServiceException("No se pudo completar la operacion con Mercado Pago");
-    }
-
-    public record CheckoutOrder(String id, String checkoutUrl) {}
-
-    public record RefundReceipt(String id) {}
-
-    public record VerifiedChargeback(
-            String id,
-            Set<String> paymentIds,
-            String currency,
-            BigDecimal amount,
-            boolean liveMode,
-            Boolean coverageApplied,
-            String documentationStatus,
-            String reason,
-            Instant updatedAt,
-            Instant documentationDeadline) {}
-
-    public record VerifiedOrder(
-            String id,
-            String reference,
-            String collectorId,
-            String currency,
-            BigDecimal amount,
-            boolean liveMode,
-            List<VerifiedPayment> payments,
-            Set<String> unsettledRefundPaymentIds) {
-
-        public VerifiedOrder(
-                String id,
-                String reference,
-                String collectorId,
-                String currency,
-                BigDecimal amount,
-                boolean liveMode,
-                List<VerifiedPayment> payments) {
-            this(id, reference, collectorId, currency, amount, liveMode, payments, Set.of());
-        }
-    }
-
-    public record VerifiedPayment(
-            String id,
-            String reference,
-            String collectorId,
-            String currency,
-            BigDecimal amount,
-            BigDecimal refundedAmount,
-            String status,
-            String paymentType,
-            String paymentMethod,
-            Instant approvedAt,
-            Instant updatedAt,
-            boolean liveMode,
-            Set<String> confirmedRefundIds,
-            String statusDetail,
-            String numericPaymentId,
-            Set<String> chargebackCaseIds) {
-
-        public VerifiedPayment(
-                String id,
-                String reference,
-                String collectorId,
-                String currency,
-                BigDecimal amount,
-                BigDecimal refundedAmount,
-                String status,
-                String paymentType,
-                String paymentMethod,
-                Instant approvedAt,
-                Instant updatedAt,
-                boolean liveMode,
-                Set<String> confirmedRefundIds) {
-            this(
-                    id,
-                    reference,
-                    collectorId,
-                    currency,
-                    amount,
-                    refundedAmount,
-                    status,
-                    paymentType,
-                    paymentMethod,
-                    approvedAt,
-                    updatedAt,
-                    liveMode,
-                    confirmedRefundIds,
-                    null,
-                    null,
-                    Set.of());
-        }
-
-        public VerifiedPayment(
-                String id,
-                String reference,
-                String collectorId,
-                String currency,
-                BigDecimal amount,
-                BigDecimal refundedAmount,
-                String status,
-                String paymentType,
-                String paymentMethod,
-                Instant approvedAt,
-                Instant updatedAt,
-                boolean liveMode) {
-            this(
-                    id,
-                    reference,
-                    collectorId,
-                    currency,
-                    amount,
-                    refundedAmount,
-                    status,
-                    paymentType,
-                    paymentMethod,
-                    approvedAt,
-                    updatedAt,
-                    liveMode,
-                    Set.of());
-        }
     }
 }

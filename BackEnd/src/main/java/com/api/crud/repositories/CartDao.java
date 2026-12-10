@@ -1,6 +1,5 @@
 package com.api.crud.repositories;
 
-import com.api.crud.DTO.CartAdminFilterDTO;
 import com.api.crud.DTO.CartAdminListDTO;
 import com.api.crud.models.entity.Cart;
 
@@ -14,7 +13,7 @@ import java.util.Optional;
 
 public interface CartDao {
 
-    Page<CartAdminListDTO> getCarts(CartAdminFilterDTO filter, Pageable pageable);
+    Page<CartAdminListDTO> getCarts(CartSearchCriteria criteria, Pageable pageable);
 
     void saveCart(Cart cart);
 

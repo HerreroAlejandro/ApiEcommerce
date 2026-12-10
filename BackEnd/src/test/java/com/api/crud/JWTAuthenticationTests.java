@@ -12,7 +12,8 @@ import com.api.crud.models.entity.UserModel;
 import com.api.crud.repositories.AccountRecoveryTokenDao;
 import com.api.crud.repositories.PasswordResetTokenDao;
 import com.api.crud.repositories.UserDao;
-import com.api.crud.services.UserService;
+import com.api.crud.services.EmailService;
+import com.api.crud.services.UserPasswordService;
 
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
@@ -22,7 +23,6 @@ import org.junit.jupiter.api.*;
 import org.springframework.mock.web.*;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -38,7 +38,7 @@ class JWTAuthenticationTests {
 
     private UserModel user;
 
-    private UserService service;
+    private UserPasswordService service;
 
     private PasswordResetTokenDao resetTokens;
 
@@ -58,13 +58,10 @@ class JWTAuthenticationTests {
         PasswordEncoder encoder = mock(PasswordEncoder.class);
         when(encoder.matches("old-password", "old-hash")).thenReturn(true);
         when(encoder.encode("new-password")).thenReturn("new-hash");
-        service = new UserService();
-        ReflectionTestUtils.setField(service, "userDao", users);
-        ReflectionTestUtils.setField(service, "passwordEncoder", encoder);
         resetTokens = mock(PasswordResetTokenDao.class);
-        ReflectionTestUtils.setField(service, "passwordResetTokenDao", resetTokens);
         recoveryTokens = mock(AccountRecoveryTokenDao.class);
-        ReflectionTestUtils.setField(service, "accountRecoveryTokenDao", recoveryTokens);
+        service = new UserPasswordService(
+                users, encoder, mock(EmailService.class), resetTokens, recoveryTokens);
         SecurityContextHolder.clearContext();
     }
 

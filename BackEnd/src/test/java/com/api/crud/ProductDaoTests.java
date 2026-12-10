@@ -28,11 +28,13 @@ class ProductDaoTests {
         EntityManager manager = mock(EntityManager.class);
         OrderWorkflowDaoImp workflow = new OrderWorkflowDaoImp();
         ReflectionTestUtils.setField(workflow, "entityManager", manager);
+        ProductDaoImp products = new ProductDaoImp();
+        ReflectionTestUtils.setField(products, "entityManager", manager);
         ProductPhysical product = new ProductPhysical();
         Order order = new Order();
         when(manager.find(Product.class, 4L)).thenReturn(product);
         when(manager.find(Order.class, 10L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(order);
-        assertSame(product, workflow.lockProduct(4L));
+        assertSame(product, products.lockProduct(4L));
         assertSame(order, workflow.lockOrder(10L));
         verify(manager).refresh(product, LockModeType.PESSIMISTIC_WRITE);
         verify(manager).refresh(order, LockModeType.PESSIMISTIC_WRITE);

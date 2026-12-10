@@ -10,7 +10,6 @@ import jakarta.annotation.PostConstruct;
 
 import org.modelmapper.ModelMapper;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -32,11 +31,9 @@ public class OrderService {
 
     private final ModelMapper mapper;
 
-    private final DigitalDeliveryService digitalDeliveries;
-
     private final OrderShippingService shipping;
 
-    private final PaymentDao payments;
+    private final InventoryService inventory;
 
     @Value("${orders.expiration.reservation-minutes:30}")
     private long reservationMinutes = 30;
@@ -49,16 +46,14 @@ public class OrderService {
             UserDao userDao,
             OrderWorkflowDao workflow,
             ModelMapper mapper,
-            DigitalDeliveryService digitalDeliveries,
             OrderShippingService shipping,
-            PaymentDao payments) {
+            InventoryService inventory) {
         this.orderDao = orderDao;
         this.userDao = userDao;
         this.workflow = workflow;
         this.mapper = mapper;
-        this.digitalDeliveries = digitalDeliveries;
         this.shipping = shipping;
-        this.payments = payments;
+        this.inventory = inventory;
     }
 
     @PostConstruct
@@ -68,49 +63,6 @@ public class OrderService {
         }
         if (maxPendingOrders < 1)
             throw new IllegalStateException("El limite de ordenes pendientes debe ser al menos 1");
-    }
-
-    public List<Long> getExpiredOrderIds(LocalDateTime now, long afterId) {
-        return workflow.getExpiredOrderIds(now, now.minusMinutes(reservationMinutes), afterId, 100);
-    }
-
-    @Transactional
-    public boolean expireOrder(Long id) {
-        Order order = workflow.lockOrder(id);
-        return expireReservedOrder(order);
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public boolean expireReservedOrder(Order order) {
-        // Payment reconciliation already holds the lock; do not refresh pending changes.
-        if (!isDue(order, LocalDateTime.now())) return false;
-        if (order.getExpiresAt() == null) {
-            order.setExpiresAt(order.getPurchaseDateOrder().plusMinutes(reservationMinutes));
-        }
-        restoreStock(order);
-        order.setOrderStatus(OrderStatus.EXPIRED);
-        audit(
-                order,
-                null,
-                "EXPIRE",
-                "PENDING",
-                "EXPIRED",
-                "Vencimiento automatico de la reserva sin pago");
-        return true;
-    }
-
-    private boolean isDue(Order order, LocalDateTime now) {
-        if (order.getSalesChannel() != SalesChannel.ONLINE
-                || order.getOrderStatus() != OrderStatus.PENDING
-                || (order.getPaymentStatus() != PaymentStatus.PENDING
-                        && order.getPaymentStatus() != PaymentStatus.FAILED)) {
-            return false;
-        }
-        LocalDateTime deadline = order.getExpiresAt();
-        if (deadline == null && order.getPurchaseDateOrder() != null) {
-            deadline = order.getPurchaseDateOrder().plusMinutes(reservationMinutes);
-        }
-        return deadline != null && !deadline.isAfter(now);
     }
 
     private UserModel user(String email) {
@@ -131,143 +83,8 @@ public class OrderService {
         return new BusinessConflictException(message);
     }
 
-    private String reason(String reason) {
-        if (reason == null || reason.isBlank() || reason.length() > 500) {
-            throw new InvalidRequestException("Debe indicar un motivo de hasta 500 caracteres");
-        }
-        return reason.trim();
-    }
-
     public ShippingRateDTO getShippingRate() {
         return new ShippingRateDTO(shipping.getFlatRate());
-    }
-
-    @Transactional
-    public void updateShipment(String email, Long id, ShipmentTrackingUpdateRequestDTO request) {
-        shipping.validate(request);
-        UserModel actor = user(email);
-        if (actor.getRoleNames().stream()
-                .noneMatch(
-                        role ->
-                                role.equals("ADMIN")
-                                        || role.equals("SUPPORT")
-                                        || role.equals("SELLER"))) {
-            throw new ForbiddenOperationException();
-        }
-        Order order = workflow.lockOrder(id);
-        if (shipmentReturned(order)) throw conflict("El envio ya fue devuelto");
-        if (order.getDeliveryMethod() != DeliveryMethod.SHIPPING
-                || (order.getPaymentStatus() != PaymentStatus.PAID
-                        && order.getPaymentStatus() != PaymentStatus.PARTIALLY_REFUNDED)
-                || (order.getOrderStatus() != OrderStatus.CONFIRMED
-                        && order.getOrderStatus() != OrderStatus.SHIPPED)
-                || order.getItemsOrder().stream()
-                        .noneMatch(
-                                item ->
-                                        item.getProductOrderItem() instanceof ProductPhysical
-                                                && item.getFulfillmentQuantity() > 0)) {
-            throw conflict("El seguimiento requiere una orden fisica pagada, confirmada o enviada");
-        }
-        String motive = reason(request.getReason());
-        OrderShipmentTracking previous = order.getShipmentTracking();
-        String oldCarrier = previous == null ? null : previous.getCarrier();
-        String oldNumber = previous == null ? null : previous.getTrackingNumber();
-        String oldUrl = previous == null ? null : previous.getTrackingUrl();
-        shipping.updateTracking(order, request);
-        OrderShipmentTracking next = order.getShipmentTracking();
-        if (!Objects.equals(oldCarrier, next.getCarrier()))
-            audit(order, actor, "SHIPMENT_CARRIER", oldCarrier, next.getCarrier(), motive);
-        if (!Objects.equals(oldNumber, next.getTrackingNumber()))
-            audit(order, actor, "SHIPMENT_NUMBER", oldNumber, next.getTrackingNumber(), motive);
-        if (!Objects.equals(oldUrl, next.getTrackingUrl()))
-            audit(order, actor, "SHIPMENT_URL", oldUrl, next.getTrackingUrl(), motive);
-    }
-
-    public Page<OrderListDTO> getMyOrders(
-            String email, OrderStatus status, PaymentStatus payment, Pageable pageable) {
-        return workflow.search(user(email).getId(), null, status, payment, null, null, pageable)
-                .map(order -> {
-                    var dto = mapper.map(order, OrderListDTO.class);
-                    dto.setShipmentReturned(shipmentReturned(order));
-                    return dto;
-                });
-    }
-
-    public OrderDetailDTO getMyOrder(String email, Long id) {
-        return detail(owned(email, id));
-    }
-
-    public Page<OrderAdminListDTO> getAdminOrders(
-            String email,
-            OrderStatus status,
-            PaymentStatus payment,
-            LocalDateTime start,
-            LocalDateTime end,
-            Pageable pageable) {
-        return workflow.search(null, email, status, payment, start, end, pageable)
-                .map(this::adminList);
-    }
-
-    public Page<OrderAdminListDTO> getOperationalOrderQueue(
-            String email, Pageable pageable) {
-        UserModel actor = user(email);
-        boolean includePaymentReview =
-                actor.getRoleNames().contains("ADMIN") || actor.getRoleNames().contains("SUPPORT");
-        return workflow.getOperationalQueue(includePaymentReview, pageable)
-                .map(this::adminList);
-    }
-
-    public OrderAdminDetailDTO getAdminOrder(Long id) {
-        Order order =
-                orderDao.getOrderById(id)
-                        .orElseThrow(() -> new ResourceNotFoundException("Orden no encontrada"));
-        var dto = mapper.map(order, OrderAdminDetailDTO.class);
-        dto.setShipmentReturned(shipmentReturned(order));
-        dto.setPaymentVerificationAvailable(
-                Set.of(PaymentStatus.PENDING, PaymentStatus.FAILED, PaymentStatus.REVIEW)
-                        .contains(order.getPaymentStatus())
-                        && payments.getCheckoutByOrderId(id)
-                                .map(checkout -> checkout.getProviderOrderId())
-                                .filter(providerId -> !providerId.isBlank())
-                                .isPresent());
-        return dto;
-    }
-
-    private OrderDetailDTO detail(Order order) {
-        var dto = mapper.map(order, OrderDetailDTO.class);
-        dto.setShipmentReturned(shipmentReturned(order));
-        return dto;
-    }
-
-    private OrderAdminListDTO adminList(Order order) {
-        var dto = mapper.map(order, OrderAdminListDTO.class);
-        dto.setShipmentReturned(shipmentReturned(order));
-        return dto;
-    }
-
-    private boolean shipmentReturned(Order order) {
-        if (order.getDeliveryMethod() != DeliveryMethod.SHIPPING
-                || !Set.of(OrderStatus.SHIPPED, OrderStatus.DELIVERED).contains(order.getOrderStatus()))
-            return false;
-        return workflow.isShipmentReturned(order.getIdOrder());
-    }
-
-    private void audit(
-            Order order,
-            UserModel actor,
-            String action,
-            String before,
-            String after,
-            String reason) {
-        OrderChangeAudit audit = new OrderChangeAudit();
-        audit.setOrderId(order.getIdOrder());
-        audit.setActorUserId(actor == null ? null : actor.getId());
-        audit.setAction(action);
-        audit.setPreviousValue(before);
-        audit.setNewValue(after);
-        audit.setReason(reason);
-        audit.setCreatedAt(LocalDateTime.now());
-        workflow.saveAudit(audit);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -290,17 +107,16 @@ public class OrderService {
         Order order = new Order();
         boolean requiresShipping =
                 cart.getItemsCart().stream()
-                        .anyMatch(item -> item.getProductCartItem() instanceof ProductPhysical);
+                        .anyMatch(item -> item.getProductCartItem().requiresShipping());
         shipping.prepare(order, request, requiresShipping);
         order.setDeliveryMethod(
                 requiresShipping ? DeliveryMethod.SHIPPING : DeliveryMethod.DIGITAL_DOWNLOAD);
         order.setUserOrder(buyer);
         order.setPurchaseDateOrder(LocalDateTime.now());
         order.setExpiresAt(order.getPurchaseDateOrder().plusMinutes(reservationMinutes));
-        order.setOrderStatus(OrderStatus.PENDING);
-        order.setPaymentStatus(PaymentStatus.PENDING);
+        OrderTransitions.initializeOnline(order);
         List<OrderItem> purchased = new ArrayList<>();
-        Set<Long> digitalProducts = new HashSet<>();
+        Map<Long, Long> quantitiesByProduct = new HashMap<>();
         BigDecimal total = BigDecimal.ZERO;
         List<CartItem> sorted =
                 cart.getItemsCart().stream()
@@ -310,17 +126,14 @@ public class OrderService {
                         .toList();
         for (CartItem item : sorted) {
             int amount = item.getAmountCartItem();
-            Product product = workflow.lockProduct(item.getProductCartItem().getIdProduct());
-            if (product instanceof ProductDigital
-                    && (amount != 1 || !digitalProducts.add(product.getIdProduct()))) {
-                throw conflict("Solo se permite una unidad por producto digital");
-            }
+            Product product = inventory.lockProduct(item.getProductCartItem().getIdProduct());
+            long quantity = quantitiesByProduct.merge(
+                    product.getIdProduct(), (long) amount, Long::sum);
+            ProductPurchaseRules.requireAllowedQuantity(product, quantity);
             if (amount <= 0 || !product.isActive())
                 throw conflict("Producto o cantidad no disponible");
             if (product instanceof ProductPhysical physical) {
-                if (physical.getStockProduct() < amount)
-                    throw new InsufficientStockException("Stock insuficiente");
-                physical.setStockProduct(physical.getStockProduct() - amount);
+                inventory.reserveLockedProduct(physical, amount);
             }
             OrderItem line = new OrderItem(order, product, amount, product.getPriceProduct());
             line.setProductName(product.getNameProduct());
@@ -343,13 +156,13 @@ public class OrderService {
         orderDao.saveOrder(order);
         cart.getItemsCart().clear();
         workflow.flush();
-        audit(order, buyer, "CREATE", null, "PENDING", "Compra desde el carrito");
-        return detail(order);
+        OrderAudit.record(workflow, order, buyer, "CREATE", null, "PENDING", "Compra desde el carrito");
+        return mapper.map(order, OrderDetailDTO.class);
     }
 
     @Transactional
     public void cancelMyOrder(String email, Long id, String reason) {
-        String motive = reason(reason);
+        String motive = OrderAudit.requireReason(reason);
         UserModel actor = user(email);
         // Check ownership before locking or revealing the order state.
         owned(email, id);
@@ -358,47 +171,36 @@ public class OrderService {
             throw new ResourceNotFoundException("Orden no encontrada");
         }
         if (order.getOrderStatus() == OrderStatus.CANCELED) return;
-        if (order.getOrderStatus() != OrderStatus.PENDING
-                || (order.getPaymentStatus() != PaymentStatus.PENDING
-                        && order.getPaymentStatus() != PaymentStatus.FAILED)) {
+        if (!OrderTransitions.isUnpaidPendingOrder(order)) {
             throw conflict("Esta orden no admite cancelacion por el cliente");
         }
-        cancel(order, actor, motive);
+        cancelLockedOrder(order, actor, motive);
     }
 
     @Transactional
     public void cancelAdminOrder(String email, Long id, String reason) {
         UserModel actor = user(email);
         Order order = workflow.lockOrder(id);
-        cancel(order, actor, reason(reason));
+        cancelLockedOrder(order, actor, OrderAudit.requireReason(reason));
     }
 
-    private void cancel(Order order, UserModel actor, String reason) {
+    // The caller has already authorized cancellation and locked the order.
+    @Transactional(propagation = Propagation.MANDATORY)
+    void cancelLockedOrder(Order order, UserModel actor, String reason) {
         if (order.getOrderStatus() == OrderStatus.CANCELED) return;
-        if (order.getPaymentStatus() == PaymentStatus.REVIEW) {
-            throw conflict("No se puede cancelar una orden con el pago en revision");
-        }
-        if ((order.getOrderStatus() != OrderStatus.PENDING
-                        && order.getOrderStatus() != OrderStatus.CONFIRMED)
-                || order.getPaymentStatus() == PaymentStatus.PAID
-                || order.getPaymentStatus() == PaymentStatus.PARTIALLY_REFUNDED) {
-            throw conflict(
-                    "La cancelacion requiere una orden sin enviar y sin pago pendiente de"
-                            + " reembolso");
-        }
-        restoreStock(order);
+        OrderTransitions.requireCancellation(order);
+        inventory.releaseReservation(order);
         String before = order.getOrderStatus().name();
-        order.setOrderStatus(OrderStatus.CANCELED);
-        audit(order, actor, "CANCEL", before, "CANCELED", reason);
+        OrderTransitions.cancel(order);
+        OrderAudit.record(workflow, order, actor, "CANCEL", before, "CANCELED", reason);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void cancelRefundedOrder(Order order) {
         // The provider confirmation already holds this order's write lock.
         if (order.getPaymentStatus() == PaymentStatus.REFUNDED
-                && (order.getOrderStatus() == OrderStatus.PENDING
-                        || order.getOrderStatus() == OrderStatus.CONFIRMED)) {
-            cancel(
+                && OrderTransitions.isBeforeDispatch(order)) {
+            cancelLockedOrder(
                     order,
                     null,
                     order.getSalesChannel() == SalesChannel.IN_STORE
@@ -409,13 +211,13 @@ public class OrderService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void cancelChargebackOrder(Order order) {
-        if (order.getOrderStatus() != OrderStatus.PENDING
-                && order.getOrderStatus() != OrderStatus.CONFIRMED) return;
-        restoreStock(order);
+        if (!OrderTransitions.isBeforeDispatch(order)) return;
+        inventory.releaseReservation(order);
         String before = order.getOrderStatus().name();
-        order.setOrderStatus(OrderStatus.CANCELED);
+        OrderTransitions.cancelForChargeback(order);
         order.getItemsOrder().forEach(item -> item.setCanceledQuantity(item.getAmountOrderItem()));
-        audit(
+        OrderAudit.record(
+                workflow,
                 order,
                 null,
                 "CHARGEBACK_FULFILLMENT_CANCELED",
@@ -424,94 +226,9 @@ public class OrderService {
                 "Entrega cancelada por contracargo verificado; el caso financiero sigue separado");
     }
 
-    private void restoreStock(Order order) {
-        for (OrderItem item :
-                (order.isStockDeducted() ? order.getItemsOrder() : List.<OrderItem>of())
-                        .stream()
-                                .sorted(
-                                        Comparator.comparing(
-                                                line -> line.getProductOrderItem().getIdProduct()))
-                                .toList()) {
-            Product product = workflow.lockProduct(item.getProductOrderItem().getIdProduct());
-            if (product instanceof ProductPhysical physical) {
-                long stock = (long) physical.getStockProduct() + item.getFulfillmentQuantity();
-                if (stock > Integer.MAX_VALUE) throw conflict("Stock fuera del limite admitido");
-                physical.setStockProduct((int) stock);
-            }
-        }
-        order.setStockDeducted(false);
-    }
-
-    @Transactional
-    public void updateOrderStatus(String email, Long id, OrderStatus status, String reason) {
-        String motive = reason(reason);
-        if (status == null) throw new InvalidRequestException("Estado requerido");
-        UserModel actor = user(email);
-        boolean seller = actor.getRoleNames().contains("SELLER");
-        if (actor.getRoleNames().stream()
-                .noneMatch(
-                        role ->
-                                role.equals("ADMIN")
-                                        || role.equals("SUPPORT")
-                                        || role.equals("SELLER"))) {
-            throw new ForbiddenOperationException();
-        }
-        if (seller
-                && !actor.getRoleNames().contains("ADMIN")
-                && !actor.getRoleNames().contains("SUPPORT")
-                && status == OrderStatus.CANCELED) {
-            throw new ForbiddenOperationException();
-        }
-        Order order = workflow.lockOrder(id);
-        if (shipmentReturned(order)) throw conflict("El envio ya fue devuelto");
-        if (status == OrderStatus.CANCELED) {
-            cancel(order, actor, motive);
-            return;
-        }
-        OrderStatus previous = order.getOrderStatus();
-        if (previous == status) return;
-        boolean digitalOnly =
-                order.getItemsOrder().stream()
-                        .filter(item -> item.getFulfillmentQuantity() > 0)
-                        .allMatch(item -> item.getProductOrderItem() instanceof ProductDigital);
-        boolean allowed =
-                (previous == OrderStatus.PENDING && status == OrderStatus.CONFIRMED)
-                        || (previous == OrderStatus.CONFIRMED
-                                && status == OrderStatus.SHIPPED
-                                && order.getDeliveryMethod() == DeliveryMethod.SHIPPING
-                                && !digitalOnly)
-                        || (previous == OrderStatus.SHIPPED && status == OrderStatus.DELIVERED)
-                        || (previous == OrderStatus.CONFIRMED
-                                && status == OrderStatus.DELIVERED
-                                && (digitalOnly
-                                        || order.getDeliveryMethod()
-                                                == DeliveryMethod.STORE_PICKUP));
-        if (!allowed
-                || (order.getPaymentStatus() != PaymentStatus.PAID
-                        && order.getPaymentStatus() != PaymentStatus.PARTIALLY_REFUNDED))
-            throw conflict("Transicion de orden no permitida");
-        if (!digitalOnly
-                && order.getDeliveryMethod() == DeliveryMethod.SHIPPING
-                && (status == OrderStatus.SHIPPED || status == OrderStatus.DELIVERED)) {
-            shipping.requireReadyToShip(order);
-            if (status == OrderStatus.SHIPPED)
-                order.getShipmentTracking().setShippedAt(LocalDateTime.now());
-            if (status == OrderStatus.DELIVERED)
-                order.getShipmentTracking().setDeliveredAt(LocalDateTime.now());
-        }
-        if (status == OrderStatus.DELIVERED
-                && order.getDeliveryMethod() == DeliveryMethod.STORE_PICKUP) {
-            if (order.getStoreSale() == null)
-                throw conflict("El retiro no tiene datos de venta presencial");
-            order.getStoreSale().setDeliveredAt(LocalDateTime.now());
-        }
-        order.setOrderStatus(status);
-        audit(order, actor, "ORDER_STATUS", previous.name(), status.name(), motive);
-    }
-
     @Transactional
     public void updatePaymentStatus(String email, Long id, PaymentStatus status, String reason) {
-        reason(reason);
+        OrderAudit.requireReason(reason);
         if (status == null) throw new InvalidRequestException("Estado requerido");
         user(email);
         workflow.lockOrder(id);

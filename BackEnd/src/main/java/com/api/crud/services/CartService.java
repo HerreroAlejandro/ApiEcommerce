@@ -10,7 +10,7 @@ import com.api.crud.models.entity.CartItem;
 import com.api.crud.models.entity.UserModel;
 import com.api.crud.repositories.CartDao;
 import com.api.crud.repositories.CartItemDao;
-import com.api.crud.repositories.ProductDao;
+import com.api.crud.repositories.CartSearchCriteria;
 import com.api.crud.repositories.UserDao;
 
 import org.modelmapper.ModelMapper;
@@ -37,15 +37,6 @@ public class CartService {
 
     @Autowired
     private CartItemDao cartItemDao;
-
-    @Autowired
-    private ProductDao productDao;
-
-    @Autowired
-    private ProductService productService;
-
-    @Autowired
-    private UserService userService;
 
     @Autowired
     private ModelMapper modelMapper;
@@ -88,7 +79,13 @@ public class CartService {
         if (pageable.getPageSize() > 100 || pageable.getOffset() > Integer.MAX_VALUE) {
             throw new InvalidRequestException("Paginacion fuera del limite");
         }
-        return cartDao.getCarts(filter, pageable);
+        CartSearchCriteria criteria = new CartSearchCriteria(
+                filter.getMinTotal(),
+                filter.getMaxTotal(),
+                filter.getActive(),
+                filter.getProductId(),
+                filter.getMinProductQuantity());
+        return cartDao.getCarts(criteria, pageable);
     }
 
     @Transactional(readOnly = true)

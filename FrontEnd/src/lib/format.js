@@ -42,3 +42,20 @@ export const paymentLabels = {
   PARTIALLY_REFUNDED: 'Reembolso parcial',
   CHARGED_BACK: 'Contracargo',
 };
+
+export function digitalDeliveryLabel(delivery, order, item) {
+  if (!delivery) {
+    if (item?.refundedQuantity > 0 || order.paymentStatus === 'REFUNDED') return 'Reembolsado';
+    if (['CANCELED', 'EXPIRED'].includes(order.orderStatus)) return 'Acceso no habilitado';
+    if (['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus)) return 'Acceso pendiente de habilitación';
+    if (['REVIEW', 'CHARGED_BACK'].includes(order.paymentStatus)) return 'Acceso suspendido';
+    return 'Disponible al confirmarse el pago';
+  }
+
+  let access;
+  if (delivery.status === 'REVOKED') access = 'Acceso suspendido';
+  else if (delivery.expired) access = 'Plazo vencido';
+  else if (delivery.status === 'AVAILABLE') access = `Descargas disponibles: ${delivery.downloadsRemaining}`;
+  else if (delivery.status === 'USED') access = 'Descargas agotadas';
+  return [delivery.firstDownloadedAt && 'Descargado', access].filter(Boolean).join(' · ');
+}

@@ -32,9 +32,11 @@ class PaymentRefundTests {
     private PaymentRefundAttemptDao attempts;
     private Map<String, PaymentRefundAttempt> attemptRecords;
     private OrderWorkflowDao workflow;
+    private ProductLockDao productLocks;
     private DigitalDeliveryService deliveries;
     private PhysicalReturnService physicalReturns;
     private MercadoPagoClient client;
+    private RefundDispatcher dispatcher;
     private PaymentRefundPersistence persistence;
     private MercadoPagoProperties properties;
     private UserModel admin;
@@ -42,9 +44,9 @@ class PaymentRefundTests {
     private Payment payment;
     private Map<String, PaymentRefund> saved;
 
-    private MercadoPagoClient.VerifiedOrder unchangedProviderOrder(Set<String> unsettled) {
+    private PaymentOrderReader.VerifiedOrder unchangedProviderOrder(Set<String> unsettled) {
         var snapshot =
-                new MercadoPagoClient.VerifiedPayment(
+                new PaymentOrderReader.VerifiedPayment(
                         "PAY123",
                         "checkout",
                         "99",
@@ -57,7 +59,7 @@ class PaymentRefundTests {
                         Instant.now().minusSeconds(10),
                         Instant.now(),
                         false);
-        return new MercadoPagoClient.VerifiedOrder(
+        return new PaymentOrderReader.VerifiedOrder(
                 "ORDTST123",
                 "checkout",
                 "99",
@@ -103,6 +105,7 @@ class PaymentRefundTests {
                                                                 .reversed())
                                                 .toList()));
         workflow = mock(OrderWorkflowDao.class);
+        productLocks = mock(ProductLockDao.class);
         deliveries = mock(DigitalDeliveryService.class);
         client = mock(MercadoPagoClient.class);
         properties = new MercadoPagoProperties();
@@ -154,7 +157,7 @@ class PaymentRefundTests {
                         })
                 .when(refunds)
                 .save(any());
-        when(client.refundPayment(any())).thenReturn(new MercadoPagoClient.RefundReceipt("REF123"));
+        when(client.refundPayment(any())).thenReturn(new RefundGateway.RefundReceipt("REF123"));
         physicalReturns = mock(PhysicalReturnService.class);
         persistence =
                 new PaymentRefundPersistence(
@@ -163,11 +166,12 @@ class PaymentRefundTests {
                         workflow,
                         users,
                         properties,
-                        client,
                         deliveries,
                         new ModelMapperConfig().modelMapper(),
                         physicalReturns,
-                        attempts);
+                        attempts,
+                        new InventoryService(productLocks));
+        dispatcher = new RefundDispatcher(persistence, client, client);
     }
 
     @Test
@@ -183,11 +187,11 @@ class PaymentRefundTests {
         assertTrue(order.isStockDeducted());
         verify(deliveries).revokeOrder(order);
         verifyNoInteractions(client);
-        persistence.dispatch("admin@example.com", id);
-        persistence.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
         assertEquals(PaymentRefundStatus.PROCESSING, refund.getStatus());
         assertEquals("REF123", refund.getProviderRefundId());
-        verify(client).refundPayment(refund);
+        verify(client).refundPayment(requestFor(refund));
         assertEquals(id, persistence.getRefund("admin@example.com", 5L).getId());
         assertEquals(5L, persistence.getRefund("admin@example.com", 5L).getPaymentId());
     }
@@ -198,7 +202,7 @@ class PaymentRefundTests {
         when(client.refundPayment(any()))
                 .thenThrow(new RefundRejectedException("cannot_refund_order"));
         when(client.getOrder("ORDTST123")).thenReturn(unchangedProviderOrder(Set.of()));
-        persistence.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
         var result = persistence.getRefund("admin@example.com", 5L);
         assertEquals(PaymentRefundStatus.REJECTED, result.getStatus());
         assertEquals("cannot_refund_order", result.getRejectionCode());
@@ -207,11 +211,11 @@ class PaymentRefundTests {
         assertEquals(PaymentStatus.REVIEW, order.getPaymentStatus());
         assertTrue(order.isStockDeducted());
         assertEquals(id, persistence.prepare("admin@example.com", 5L, "Otro intento"));
-        persistence.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
         verify(client).refundPayment(any());
         verify(client).getOrder("ORDTST123");
         verify(deliveries).revokeOrder(order);
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
         verify(workflow)
                 .saveAudit(
                         argThat(
@@ -227,11 +231,11 @@ class PaymentRefundTests {
         when(client.refundPayment(any()))
                 .thenThrow(new RefundRejectedException("cannot_refund_order"));
         when(client.getOrder("ORDTST123")).thenReturn(unchangedProviderOrder(Set.of()));
-        persistence.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
         PaymentRefundAttempt first = attemptRecords.get(id);
         assertEquals(PaymentRefundStatus.REJECTED, first.getStatus());
         admin.setId(8L);
-        persistence.prepareRetry("admin@example.com", 5L, id, "Causa corregida, reintento manual");
+        prepareRetry("admin@example.com", 5L, id, "Causa corregida, reintento manual");
         String successor = saved.get(id).getCurrentAttemptId();
         assertNotEquals(id, successor);
         assertEquals(2, saved.get(id).getAttemptNumber());
@@ -246,11 +250,11 @@ class PaymentRefundTests {
         assertNotNull(first.getRejectedAt());
         assertNull(saved.get(id).getRejectedAt());
         assertEquals(PaymentStatus.REVIEW, order.getPaymentStatus());
-        assertEquals(id, persistence.prepareRetry("admin@example.com", 5L, id, "Reenvio HTTP"));
+        assertEquals(id, prepareRetry("admin@example.com", 5L, id, "Reenvio HTTP"));
         assertEquals(2, attemptRecords.size());
-        doReturn(new MercadoPagoClient.RefundReceipt("REF456")).when(client).refundPayment(any());
-        persistence.dispatch("admin@example.com", id);
-        persistence.dispatch("admin@example.com", id);
+        doReturn(new RefundGateway.RefundReceipt("REF456")).when(client).refundPayment(any());
+        dispatcher.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
         assertEquals(PaymentRefundStatus.PROCESSING, attemptRecords.get(successor).getStatus());
         assertEquals("REF456", attemptRecords.get(successor).getProviderRefundId());
         assertEquals(PaymentRefundStatus.REJECTED, first.getStatus());
@@ -275,7 +279,7 @@ class PaymentRefundTests {
             attemptRecords.get(id).setStatus(state);
             assertThrows(
                     BusinessConflictException.class,
-                    () -> persistence.prepareRetry("admin@example.com", 5L, id, "Nuevo intento"));
+                    () -> persistence.prepareRetry("admin@example.com", 5L, id, "Nuevo intento", null));
         }
         assertEquals(id, saved.get(id).getCurrentAttemptId());
         assertEquals(1, attemptRecords.size());
@@ -288,26 +292,26 @@ class PaymentRefundTests {
         when(client.refundPayment(any()))
                 .thenThrow(new RefundRejectedException("cannot_refund_order"));
         when(client.getOrder("ORDTST123")).thenReturn(unchangedProviderOrder(Set.of()));
-        persistence.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
         when(client.getOrder("ORDTST123")).thenReturn(unchangedProviderOrder(Set.of("PAY123")));
         assertThrows(
                 ExternalServiceException.class,
-                () -> persistence.prepareRetry("admin@example.com", 5L, id, "Corregido"));
+                () -> prepareRetry("admin@example.com", 5L, id, "Corregido"));
         assertEquals(1, attemptRecords.size());
         when(client.getOrder("ORDTST123")).thenReturn(unchangedProviderOrder(Set.of()));
-        persistence.prepareRetry("admin@example.com", 5L, id, "Corregido");
-        persistence.dispatch("admin@example.com", id);
+        prepareRetry("admin@example.com", 5L, id, "Corregido");
+        dispatcher.dispatch("admin@example.com", id);
         assertEquals(PaymentRefundStatus.REJECTED, saved.get(id).getStatus());
         String second = saved.get(id).getCurrentAttemptId();
-        persistence.prepareRetry("admin@example.com", 5L, id, "Reenvio anterior");
+        prepareRetry("admin@example.com", 5L, id, "Reenvio anterior");
         assertEquals(second, saved.get(id).getCurrentAttemptId());
         assertEquals(2, attemptRecords.size());
-        persistence.prepareRetry("admin@example.com", 5L, second, "Tercer intento expreso");
+        prepareRetry("admin@example.com", 5L, second, "Tercer intento expreso");
         assertEquals(3, attemptRecords.size());
         assertEquals(3, saved.get(id).getAttemptNumber());
         assertThrows(
                 BusinessConflictException.class,
-                () -> persistence.prepareRetry("admin@example.com", 5L, id, "Peticion obsoleta"));
+                () -> prepareRetry("admin@example.com", 5L, id, "Peticion obsoleta"));
     }
 
     @Test
@@ -316,7 +320,7 @@ class PaymentRefundTests {
         when(client.refundPayment(any()))
                 .thenThrow(new RefundRejectedException("cannot_refund_order"));
         when(client.getOrder("ORDTST123")).thenReturn(unchangedProviderOrder(Set.of()));
-        persistence.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
         ReentrantLock lock = new ReentrantLock();
         // Simulates the transaction-scoped write lock; MySQL integration remains pending.
         when(workflow.lockOrder(10L))
@@ -335,7 +339,7 @@ class PaymentRefundTests {
                                 () -> {
                                     assertTrue(start.await(5, TimeUnit.SECONDS));
                                     try {
-                                        return persistence.prepareRetry(
+                                        return prepareRetry(
                                                 "admin@example.com", 5L, id, "Causa corregida");
                                     } finally {
                                         if (lock.isHeldByCurrentThread()) lock.unlock();
@@ -363,13 +367,13 @@ class PaymentRefundTests {
         when(client.getOrder("ORDTST123")).thenThrow(new ExternalServiceException("Sin conexion"));
         assertThrows(
                 ExternalServiceException.class,
-                () -> persistence.dispatch("admin@example.com", id));
+                () -> dispatcher.dispatch("admin@example.com", id));
         assertEquals(PaymentRefundStatus.REQUESTED, saved.get(id).getStatus());
         assertNull(saved.get(id).getRejectionCode());
         doReturn(unchangedProviderOrder(Set.of("PAY123"))).when(client).getOrder("ORDTST123");
         assertThrows(
                 ExternalServiceException.class,
-                () -> persistence.dispatch("admin@example.com", id));
+                () -> dispatcher.dispatch("admin@example.com", id));
         assertEquals(PaymentRefundStatus.REQUESTED, saved.get(id).getStatus());
         assertNull(saved.get(id).getRejectedAt());
         assertEquals(PaymentStatus.REVIEW, order.getPaymentStatus());
@@ -383,7 +387,7 @@ class PaymentRefundTests {
         var original = unchangedProviderOrder(Set.of());
         when(client.getOrder("ORDTST123"))
                 .thenReturn(
-                        new MercadoPagoClient.VerifiedOrder(
+                        new PaymentOrderReader.VerifiedOrder(
                                 "ORDTST999",
                                 original.reference(),
                                 original.collectorId(),
@@ -393,7 +397,7 @@ class PaymentRefundTests {
                                 original.payments()));
         assertThrows(
                 ExternalServiceException.class,
-                () -> persistence.dispatch("admin@example.com", id));
+                () -> dispatcher.dispatch("admin@example.com", id));
         assertEquals(PaymentRefundStatus.REQUESTED, saved.get(id).getStatus());
         assertNull(saved.get(id).getRejectedAt());
     }
@@ -406,7 +410,7 @@ class PaymentRefundTests {
         var original = unchangedProviderOrder(Set.of());
         var previous = original.payments().get(0);
         var changed =
-                new MercadoPagoClient.VerifiedPayment(
+                new PaymentOrderReader.VerifiedPayment(
                         previous.id(),
                         previous.reference(),
                         previous.collectorId(),
@@ -421,7 +425,7 @@ class PaymentRefundTests {
                         previous.liveMode());
         when(client.getOrder("ORDTST123"))
                 .thenReturn(
-                        new MercadoPagoClient.VerifiedOrder(
+                        new PaymentOrderReader.VerifiedOrder(
                                 original.id(),
                                 original.reference(),
                                 original.collectorId(),
@@ -431,12 +435,12 @@ class PaymentRefundTests {
                                 List.of(changed)));
         assertThrows(
                 ExternalServiceException.class,
-                () -> persistence.dispatch("admin@example.com", id));
+                () -> dispatcher.dispatch("admin@example.com", id));
         when(client.getOrder("ORDTST123")).thenReturn(original);
         payment.setProviderUpdatedAt(previous.updatedAt().plusSeconds(1));
         assertThrows(
                 ExternalServiceException.class,
-                () -> persistence.dispatch("admin@example.com", id));
+                () -> dispatcher.dispatch("admin@example.com", id));
         assertEquals(PaymentRefundStatus.REQUESTED, saved.get(id).getStatus());
         assertNull(saved.get(id).getRejectionCode());
         assertEquals(PaymentStatus.REVIEW, order.getPaymentStatus());
@@ -484,13 +488,15 @@ class PaymentRefundTests {
                         actors,
                         workflow,
                         new ModelMapperConfig().modelMapper(),
-                        deliveries,
                         shipping,
-                        payments);
+                        new InventoryService(productLocks));
+        dispatcher = new RefundDispatcher(persistence, client, client);
+        var fulfillment = new OrderFulfillmentService(
+                actors, workflow, mock(OrderShipmentStatusDao.class), shipping, lifecycle);
         assertThrows(
                 BusinessConflictException.class,
                 () ->
-                        lifecycle.updateOrderStatus(
+                        fulfillment.updateOrderStatus(
                                 "admin@example.com", 10L, OrderStatus.SHIPPED, "Despachar"));
         assertEquals(OrderStatus.CONFIRMED, order.getOrderStatus());
         assertEquals(PaymentStatus.REVIEW, order.getPaymentStatus());
@@ -517,7 +523,7 @@ class PaymentRefundTests {
         payment.setRefundedAmount(new BigDecimal("50.00"));
         assertThrows(
                 BusinessConflictException.class,
-                () -> persistence.dispatch("admin@example.com", id));
+                () -> dispatcher.dispatch("admin@example.com", id));
         verifyNoInteractions(client);
     }
 
@@ -527,12 +533,55 @@ class PaymentRefundTests {
         when(client.refundPayment(any())).thenThrow(new ExternalServiceException("Timeout"));
         assertThrows(
                 ExternalServiceException.class,
-                () -> persistence.dispatch("admin@example.com", id));
+                () -> dispatcher.dispatch("admin@example.com", id));
         assertEquals(PaymentRefundStatus.REQUESTED, saved.get(id).getStatus());
         assertEquals(id, persistence.prepare("admin@example.com", 5L, "Reintento"));
-        doReturn(new MercadoPagoClient.RefundReceipt("REF123")).when(client).refundPayment(any());
-        persistence.dispatch("admin@example.com", id);
-        verify(client, times(2)).refundPayment(saved.get(id));
+        doReturn(new RefundGateway.RefundReceipt("REF123")).when(client).refundPayment(any());
+        dispatcher.dispatch("admin@example.com", id);
+        verify(client, times(2)).refundPayment(requestFor(saved.get(id)));
+    }
+
+    @Test
+    void acceptanceAfterWebhookKeepsTheConfirmedRefundAndLinksItsAttempt() {
+        String id = persistence.prepare("admin@example.com", 5L, "Devolucion");
+        PaymentRefund refund = saved.get(id);
+        Instant confirmedAt = Instant.now();
+        when(client.refundPayment(any())).thenAnswer(call -> {
+            refund.setStatus(PaymentRefundStatus.CONFIRMED);
+            refund.setConfirmedAt(confirmedAt);
+            payment.setRefundedAmount(refund.getAmount());
+            return new RefundGateway.RefundReceipt("REF123");
+        });
+
+        dispatcher.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
+
+        assertEquals(PaymentRefundStatus.CONFIRMED, refund.getStatus());
+        assertEquals(confirmedAt, refund.getConfirmedAt());
+        assertEquals("REF123", refund.getProviderRefundId());
+        assertEquals("REF123", attemptRecords.get(id).getProviderRefundId());
+        assertEquals(PaymentRefundStatus.PROCESSING, attemptRecords.get(id).getStatus());
+        verify(client).refundPayment(requestFor(refund));
+    }
+
+    @Test
+    void lateOutcomeFromRejectedAttemptCannotChangeItsSuccessor() {
+        String id = persistence.prepare("admin@example.com", 5L, "Devolucion");
+        when(client.refundPayment(any()))
+                .thenThrow(new RefundRejectedException("cannot_refund_order"));
+        var remote = unchangedProviderOrder(Set.of());
+        when(client.getOrder("ORDTST123")).thenReturn(remote);
+        dispatcher.dispatch("admin@example.com", id);
+        prepareRetry("admin@example.com", 5L, id, "Reintento manual");
+        String successor = saved.get(id).getCurrentAttemptId();
+
+        persistence.recordAcceptance(id, id, new RefundGateway.RefundReceipt("REF123"));
+        persistence.recordRejection(id, id, "cannot_refund_order", remote);
+
+        assertEquals(PaymentRefundStatus.REJECTED, attemptRecords.get(id).getStatus());
+        assertEquals(PaymentRefundStatus.REQUESTED, saved.get(id).getStatus());
+        assertEquals(PaymentRefundStatus.REQUESTED, attemptRecords.get(successor).getStatus());
+        assertNull(attemptRecords.get(successor).getProviderRefundId());
     }
 
     @Test
@@ -581,7 +630,7 @@ class PaymentRefundTests {
         PaymentRefundPersistence storage = mock(PaymentRefundPersistence.class);
         PaymentConfirmationService confirmations = mock(PaymentConfirmationService.class);
         var remote =
-                new MercadoPagoClient.VerifiedOrder(
+                new PaymentOrderReader.VerifiedOrder(
                         "ORDTST123",
                         "checkout",
                         "99",
@@ -591,6 +640,8 @@ class PaymentRefundTests {
                         List.of());
         when(storage.getProviderOrderId("admin@example.com", 5L)).thenReturn("ORDTST123");
         when(storage.prepare("admin@example.com", 5L, "Devolver")).thenReturn("request");
+        var dispatch = new RefundGateway.RefundRequest("ORDTST123", "PAY123", BigDecimal.TEN, "attempt");
+        when(storage.pendingDispatch("admin@example.com", "request")).thenReturn(dispatch);
         when(client.getOrder("ORDTST123"))
                 .thenReturn(remote)
                 .thenThrow(new ExternalServiceException("Proveedor no disponible"));
@@ -598,7 +649,7 @@ class PaymentRefundTests {
         PaymentRefundResponseDTO response = new PaymentRefundResponseDTO();
         response.setStatus(PaymentRefundStatus.PROCESSING);
         when(storage.getRefundById("admin@example.com", 5L, "request")).thenReturn(response);
-        var service = new PaymentRefundService(storage, client, confirmations);
+        var service = new PaymentRefundService(storage, client, confirmations, new RefundDispatcher(storage, client, client));
         assertEquals(
                 PaymentRefundStatus.PROCESSING,
                 service.refund("admin@example.com", 5L, "Devolver").getStatus());
@@ -607,7 +658,10 @@ class PaymentRefundTests {
         sequence.verify(client).getOrder("ORDTST123");
         sequence.verify(confirmations).applyOrder(remote);
         sequence.verify(storage).prepare("admin@example.com", 5L, "Devolver");
-        sequence.verify(storage).dispatch("admin@example.com", "request");
+        sequence.verify(storage).pendingDispatch("admin@example.com", "request");
+        sequence.verify(client).refundPayment(dispatch);
+        sequence.verify(storage).recordAcceptance(
+                "request", "attempt", new RefundGateway.RefundReceipt("REF123"));
         sequence.verify(client).getOrder("ORDTST123");
         sequence.verify(storage).getRefundById("admin@example.com", 5L, "request");
     }
@@ -618,7 +672,7 @@ class PaymentRefundTests {
         when(storage.getProviderOrderId("client@example.com", 5L))
                 .thenThrow(new ForbiddenOperationException());
         var service =
-                new PaymentRefundService(storage, client, mock(PaymentConfirmationService.class));
+                new PaymentRefundService(storage, client, mock(PaymentConfirmationService.class), new RefundDispatcher(storage, client, client));
         assertThrows(
                 ForbiddenOperationException.class,
                 () -> service.refund("client@example.com", 5L, "Devolver"));
@@ -631,7 +685,7 @@ class PaymentRefundTests {
         saved.get(id).setStatus(PaymentRefundStatus.CONFIRMED);
         payment.setProviderStatus("refunded");
         payment.setRefundedAmount(payment.getAmount());
-        persistence.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
         verifyNoInteractions(client);
     }
 
@@ -653,7 +707,7 @@ class PaymentRefundTests {
         var item = new OrderItem(order, product, 3, new BigDecimal("25.00"));
         item.setIdOrderItem(20L);
         order.setItemsOrder(List.of(item));
-        when(workflow.lockProduct(4L)).thenReturn(product);
+        when(productLocks.lockProduct(4L)).thenReturn(product);
         return product;
     }
 
@@ -760,10 +814,20 @@ class PaymentRefundTests {
         String id =
                 persistence.prepare(
                         "admin@example.com", 5L, "Devolver dinero recuperado del contracargo");
-        persistence.dispatch("admin@example.com", id);
+        dispatcher.dispatch("admin@example.com", id);
         assertEquals(PaymentRefundStatus.PROCESSING, saved.get(id).getStatus());
         assertEquals(OrderStatus.CANCELED, order.getOrderStatus());
         assertEquals(PaymentStatus.REVIEW, order.getPaymentStatus());
-        verify(client).refundPayment(saved.get(id));
+        verify(client).refundPayment(requestFor(saved.get(id)));
+    }
+
+    private String prepareRetry(String email, Long paymentId, String attemptId, String reason) {
+        return persistence.prepareRetry(email, paymentId, attemptId, reason, client.getOrder("ORDTST123"));
+    }
+
+    private RefundGateway.RefundRequest requestFor(PaymentRefund refund) {
+        return new RefundGateway.RefundRequest(
+                refund.getProviderOrderId(), refund.getPayment().getProviderPaymentId(),
+                refund.getAmount(), refund.getCurrentAttemptId());
     }
 }

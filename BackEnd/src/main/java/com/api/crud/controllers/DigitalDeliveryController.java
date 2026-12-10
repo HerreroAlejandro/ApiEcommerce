@@ -4,6 +4,7 @@ import com.api.crud.DTO.DigitalDeliveryResponseDTO;
 import com.api.crud.DTO.DownloadTokenResponseDTO;
 import com.api.crud.exceptions.InvalidRequestException;
 import com.api.crud.services.DigitalDeliveryService;
+import com.api.crud.services.DigitalDownloadService;
 import com.api.crud.services.DigitalFileGateway;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,9 +26,13 @@ public class DigitalDeliveryController {
 
     private final DigitalFileGateway files;
 
-    public DigitalDeliveryController(DigitalDeliveryService deliveries, DigitalFileGateway files) {
+    private final DigitalDownloadService downloads;
+
+    public DigitalDeliveryController(
+            DigitalDeliveryService deliveries, DigitalFileGateway files, DigitalDownloadService downloads) {
         this.deliveries = deliveries;
         this.files = files;
+        this.downloads = downloads;
     }
 
     @GetMapping("/orders/{orderId}/digital-deliveries")
@@ -55,30 +60,6 @@ public class DigitalDeliveryController {
         if (!request.getMethod().equals("GET") || request.getHeader("Range") != null) {
             throw new InvalidRequestException("La descarga requiere GET completo, sin rangos");
         }
-        var grant = deliveries.claim(authentication.getName(), id, token);
-        try {
-            files.stream(grant, response);
-            response.flushBuffer();
-        } catch (IOException | RuntimeException failure) {
-            try {
-                deliveries.restoreFailedDownload(id);
-            } catch (RuntimeException recoveryFailure) {
-                failure.addSuppressed(recoveryFailure);
-            }
-            throw failure;
-        }
-        try {
-            deliveries.completeDownload(authentication.getName(), id);
-        } catch (org.springframework.dao.DataAccessException
-                | org.springframework.transaction.TransactionException
-                | jakarta.persistence.PersistenceException firstFailure) {
-            try {
-                deliveries.completeDownload(authentication.getName(), id);
-            } catch (RuntimeException retryFailure) {
-                org.slf4j.LoggerFactory.getLogger(DigitalDeliveryController.class).error(
-                        "Descarga enviada sin confirmacion registrada: pedido={}, articulo={}, entrega={}",
-                        grant.orderId(), grant.orderItemId(), grant.deliveryId(), retryFailure);
-            }
-        }
+        downloads.download(authentication.getName(), id, token, grant -> files.stream(grant, response));
     }
 }

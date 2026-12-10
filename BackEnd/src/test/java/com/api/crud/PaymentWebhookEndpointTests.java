@@ -36,7 +36,7 @@ class PaymentWebhookEndpointTests {
         properties.setWebhookSecret("test-secret");
         MercadoPagoClient client = mock(MercadoPagoClient.class);
         var canonical =
-                new MercadoPagoClient.VerifiedOrder(
+                new PaymentOrderReader.VerifiedOrder(
                         "ORDTST123", "ref", "99", "ARS", BigDecimal.TEN, false, List.of());
         when(client.getOrder("ORDTST123")).thenReturn(canonical);
         PaymentConfirmationService confirmations = mock(PaymentConfirmationService.class);
@@ -45,12 +45,13 @@ class PaymentWebhookEndpointTests {
                         mock(PaymentCheckoutPersistence.class),
                         confirmations,
                         client,
+                        client,
                         new MercadoPagoWebhookVerifier(properties),
                         mock(PaymentDao.class),
                         mock(OrderDao.class),
                         mock(UserDao.class),
                         new ModelMapper(),
-                        mock(ChargebackService.class));
+                        mock(ChargebackService.class), mock(LatePaymentService.class));
         var mvc =
                 MockMvcBuilders.standaloneSetup(new MercadoPagoWebhookController(service))
                         .setControllerAdvice(new GlobalExceptionHandler())

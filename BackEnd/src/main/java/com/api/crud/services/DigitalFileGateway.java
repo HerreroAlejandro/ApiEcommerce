@@ -68,6 +68,7 @@ public class DigitalFileGateway {
             }
         }
         streamSource(source, grant, response, MAX_REDIRECTS);
+        response.flushBuffer();
     }
 
     private void streamSource(

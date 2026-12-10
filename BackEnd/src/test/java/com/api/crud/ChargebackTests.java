@@ -101,8 +101,8 @@ class ChargebackTests {
                 .cancelChargebackOrder(order);
     }
 
-    private MercadoPagoClient.VerifiedPayment snapshot(String detail) {
-        return new MercadoPagoClient.VerifiedPayment(
+    private PaymentOrderReader.VerifiedPayment snapshot(String detail) {
+        return new PaymentOrderReader.VerifiedPayment(
                 "PAY123",
                 "ref",
                 "99",
@@ -121,8 +121,8 @@ class ChargebackTests {
                 Set.of("9988"));
     }
 
-    private MercadoPagoClient.VerifiedChargeback result(Boolean coverage, Instant updated) {
-        return new MercadoPagoClient.VerifiedChargeback(
+    private ChargebackGateway.VerifiedChargeback result(Boolean coverage, Instant updated) {
+        return new ChargebackGateway.VerifiedChargeback(
                 "9988",
                 Set.of("123456"),
                 "ARS",
@@ -203,7 +203,7 @@ class ChargebackTests {
     void caseIdentityAndEnvironmentMustMatchAndOldResultsCannotReopenIt() {
         lifecycle.apply(payment, snapshot("in_process"));
         var wrongPayment =
-                new MercadoPagoClient.VerifiedChargeback(
+                new ChargebackGateway.VerifiedChargeback(
                         "9988",
                         Set.of("999"),
                         "ARS",
@@ -289,7 +289,7 @@ class ChargebackTests {
     void groupedCaseAmountIsNotMisrepresentedAsTheAmountOfOneLocalPayment() {
         lifecycle.apply(payment, snapshot("in_process"));
         var remote =
-                new MercadoPagoClient.VerifiedChargeback(
+                new ChargebackGateway.VerifiedChargeback(
                         "9988",
                         Set.of("123456", "654321"),
                         "ARS",

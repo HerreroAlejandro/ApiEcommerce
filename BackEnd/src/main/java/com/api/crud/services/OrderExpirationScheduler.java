@@ -13,9 +13,9 @@ public class OrderExpirationScheduler {
 
     private static final Logger logger = LoggerFactory.getLogger(OrderExpirationScheduler.class);
 
-    private final OrderService orders;
+    private final OrderExpirationService orders;
 
-    public OrderExpirationScheduler(OrderService orders) {
+    public OrderExpirationScheduler(OrderExpirationService orders) {
         this.orders = orders;
     }
 

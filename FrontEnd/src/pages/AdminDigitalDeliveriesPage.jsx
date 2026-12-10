@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { api } from '../lib/api';
 import { money } from '../lib/format';
 import { ErrorMessage, Field, Loading, PageTitle, SuccessMessage } from '../components/ui';
@@ -10,7 +10,8 @@ const paymentLabels = { PENDING: 'Pendiente', PAID: 'Pagado', PARTIALLY_REFUNDED
 const when = (value) => value ? new Intl.DateTimeFormat('es-AR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—';
 
 export function AdminDigitalDeliveriesPage() {
-  const [orderId, setOrderId] = useState('');
+  const [params] = useSearchParams();
+  const [orderId, setOrderId] = useState(() => params.get('pedido') ?? '');
   const [order, setOrder] = useState(null);
   const [deliveries, setDeliveries] = useState(null);
   const [selected, setSelected] = useState(null);

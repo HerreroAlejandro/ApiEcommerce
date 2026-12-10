@@ -20,19 +20,23 @@ class EndpointValidationTests {
 
     private MockMvc mvc;
 
-    private UserService users;
+    private UserAuthenticationService users;
+
+    private UserPasswordService passwords;
 
     private CartItemService items;
 
-    private ProductService products;
+    private ProductCatalogService products;
 
     @BeforeEach
     void setUp() {
-        users = mock(UserService.class);
+        users = mock(UserAuthenticationService.class);
+        passwords = mock(UserPasswordService.class);
         items = mock(CartItemService.class);
-        products = mock(ProductService.class);
+        products = mock(ProductCatalogService.class);
         UserController userController = new UserController();
-        ReflectionTestUtils.setField(userController, "userService", users);
+        ReflectionTestUtils.setField(userController, "authenticationService", users);
+        ReflectionTestUtils.setField(userController, "passwordService", passwords);
         ProductController productController = new ProductController();
         ReflectionTestUtils.setField(productController, "productService", products);
         mvc =
@@ -63,7 +67,7 @@ class EndpointValidationTests {
                                 .content(
                                         "{\"newPassword\":\"valid-password\",\"confirmPassword\":\"another-password\"}"))
                 .andExpect(status().isBadRequest());
-        verifyNoInteractions(users);
+        verifyNoInteractions(passwords);
     }
 
     @Test

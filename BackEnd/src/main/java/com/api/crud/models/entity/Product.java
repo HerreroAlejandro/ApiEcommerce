@@ -93,4 +93,16 @@ public abstract class Product {
     }
 
     public Product() {}
+
+    public boolean allowsMultipleUnitsPerPurchase() {
+        return true;
+    }
+
+    public boolean requiresShipping() {
+        return false;
+    }
+
+    public boolean hasStockFor(long quantity) {
+        return true;
+    }
 }

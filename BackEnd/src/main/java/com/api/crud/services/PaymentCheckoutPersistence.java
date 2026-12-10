@@ -1,7 +1,6 @@
 package com.api.crud.services;
 
 import com.api.crud.DTO.CheckoutResponseDTO;
-import com.api.crud.config.MercadoPagoProperties;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
 import com.api.crud.models.enums.*;
@@ -14,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.*;
+import java.util.List;
 import java.util.UUID;
 
 // crea y conserva la vinculación entre orden y checkout.
@@ -29,9 +29,9 @@ public class PaymentCheckoutPersistence {
 
     private final UserDao users;
 
-    private final MercadoPagoClient client;
+    private final CheckoutRequestFactory requests;
 
-    private final MercadoPagoProperties properties;
+    private final OnlinePaymentSettings properties;
 
     private final ModelMapper mapper;
 
@@ -43,27 +43,29 @@ public class PaymentCheckoutPersistence {
             OrderDao orders,
             OrderWorkflowDao workflow,
             UserDao users,
-            MercadoPagoClient client,
-            MercadoPagoProperties properties,
+            CheckoutRequestFactory requests,
+            OnlinePaymentSettings properties,
             ModelMapper mapper) {
         this.payments = payments;
         this.orders = orders;
         this.workflow = workflow;
         this.users = users;
-        this.client = client;
+        this.requests = requests;
         this.properties = properties;
         this.mapper = mapper;
     }
 
-    private Order owned(String email, Long orderId) {
+    private Order owned(String email, Long orderId, boolean lock) {
         UserModel user = users.getUserByEmail(email).orElseThrow(UnauthenticatedException::new);
         if (user.getStatus() != AccountStatus.ACTIVE) throw new UnauthenticatedException();
-        orders.getOrderById(orderId)
-                .filter(
-                        order ->
-                                order.getUserOrder() != null
-                                        && order.getUserOrder().getId() == user.getId())
-                .orElseThrow(ResourceNotFoundException::new);
+        Order owned =
+                orders.getOrderById(orderId)
+                        .filter(
+                                order ->
+                                        order.getUserOrder() != null
+                                                && order.getUserOrder().getId() == user.getId())
+                        .orElseThrow(ResourceNotFoundException::new);
+        if (!lock) return owned;
         Order order = workflow.lockOrder(orderId);
         if (order.getUserOrder() == null || order.getUserOrder().getId() != user.getId())
             throw new ResourceNotFoundException();
@@ -93,9 +95,10 @@ public class PaymentCheckoutPersistence {
                     || item.getPriceOrderItem().signum() <= 0
                     || item.getProductName() == null
                     || item.getProductName().isBlank()
+                    || !ProductPurchaseRules.allowsQuantity(
+                            item.getProductOrderItem(), item.getAmountOrderItem())
                     || (item.getProductOrderItem() instanceof ProductDigital
-                            && (item.getAmountOrderItem() != 1
-                                    || item.getDigitalDownloadLink() == null
+                            && (item.getDigitalDownloadLink() == null
                                     || item.getDigitalDownloadLink().isBlank()))) {
                 throw new BusinessConflictException(
                         "El detalle historico requiere una nueva compra o revision");
@@ -113,10 +116,16 @@ public class PaymentCheckoutPersistence {
         return deadline.atZone(ZoneId.systemDefault()).toInstant();
     }
 
-    @Transactional
-    public String prepare(String email, Long orderId) {
+    public String existingReference(String email, Long orderId) {
         properties.requireEnabled();
-        Order order = owned(email, orderId);
+        requirePayable(owned(email, orderId, false));
+        return payments.getCheckoutByOrderId(orderId).map(PaymentCheckout::getReference).orElse(null);
+    }
+
+    @Transactional
+    public String prepare(String email, Long orderId, List<String> excludedPaymentTypes) {
+        properties.requireEnabled();
+        Order order = owned(email, orderId, true);
         Instant deadline = requirePayable(order);
         PaymentCheckout checkout = payments.getCheckoutByOrderId(orderId).orElse(null);
         if (checkout == null) {
@@ -129,20 +138,57 @@ public class PaymentCheckoutPersistence {
             checkout.setLiveMode(properties.isLiveMode());
             checkout.setExpiresAt(deadline);
             checkout.setCreatedAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
-            checkout.setRequestBody(client.prepareOrderRequest(checkout));
+            checkout.setRequestBody(requests.prepareOrderRequest(checkout, excludedPaymentTypes));
             payments.saveCheckout(checkout);
         }
         return checkout.getReference();
     }
 
-    // Separate transaction: the durable reference already exists if the remote call times out.
-    @Transactional(timeout = 40)
-    public CheckoutResponseDTO ensureOrder(String email, String reference) {
+    @Transactional
+    public CheckoutDispatch pendingDispatch(String email, String reference) {
+        PaymentCheckout checkout = lockPayableCheckout(email, reference);
+        if (checkout.getProviderOrderId() != null && checkout.getCheckoutUrl() != null) {
+            return new CheckoutDispatch(mapper.map(checkout, CheckoutResponseDTO.class), null);
+        }
+        if (checkout.getRequestBody() == null) {
+            throw new BusinessConflictException(
+                    "Este checkout anterior requiere revision. Inicie una nueva compra");
+        }
+        return new CheckoutDispatch(
+                null,
+                new CheckoutGateway.CheckoutRequest(
+                        checkout.getReference(),
+                        checkout.getRequestBody(),
+                        checkout.getCollectorId(),
+                        checkout.getCurrency(),
+                        checkout.getAmount(),
+                        checkout.isLiveMode()));
+    }
+
+    @Transactional
+    public CheckoutResponseDTO recordAcceptance(
+            String email, String reference, CheckoutGateway.CheckoutOrder remote) {
+        PaymentCheckout checkout = lockPayableCheckout(email, reference);
+        if (checkout.getProviderOrderId() != null
+                && !checkout.getProviderOrderId().equals(remote.id())) {
+            throw new BusinessConflictException(
+                    "Mercado Pago devolvio otra order para el mismo intento");
+        }
+        if (!checkout.getExpiresAt().isAfter(Instant.now())) {
+            throw new BusinessConflictException(
+                    "La reserva vencio durante la preparacion del pago");
+        }
+        checkout.setProviderOrderId(remote.id());
+        checkout.setCheckoutUrl(remote.checkoutUrl());
+        return mapper.map(checkout, CheckoutResponseDTO.class);
+    }
+
+    private PaymentCheckout lockPayableCheckout(String email, String reference) {
         properties.requireEnabled();
         PaymentCheckout initial =
                 payments.getCheckoutByReference(reference)
                         .orElseThrow(ResourceNotFoundException::new);
-        Order order = owned(email, initial.getOrder().getIdOrder());
+        Order order = owned(email, initial.getOrder().getIdOrder(), true);
         requirePayable(order);
         PaymentCheckout checkout =
                 payments.getCheckoutByOrderId(order.getIdOrder())
@@ -153,23 +199,9 @@ public class PaymentCheckoutPersistence {
             throw new BusinessConflictException(
                     "La configuracion del vendedor cambio para este checkout");
         }
-        if (checkout.getProviderOrderId() == null || checkout.getCheckoutUrl() == null) {
-            if (checkout.getRequestBody() == null) {
-                throw new BusinessConflictException(
-                        "Este checkout anterior requiere revision. Inicie una nueva compra");
-            }
-            MercadoPagoClient.CheckoutOrder remote = client.createOrder(checkout);
-            if (checkout.getProviderOrderId() != null
-                    && !checkout.getProviderOrderId().equals(remote.id())) {
-                throw new BusinessConflictException(
-                        "Mercado Pago devolvio otra order para el mismo intento");
-            }
-            if (!checkout.getExpiresAt().isAfter(Instant.now()))
-                throw new BusinessConflictException(
-                        "La reserva vencio durante la preparacion del pago");
-            checkout.setProviderOrderId(remote.id());
-            checkout.setCheckoutUrl(remote.checkoutUrl());
-        }
-        return mapper.map(checkout, CheckoutResponseDTO.class);
+        return checkout;
     }
+
+    public record CheckoutDispatch(
+            CheckoutResponseDTO existing, CheckoutGateway.CheckoutRequest request) {}
 }

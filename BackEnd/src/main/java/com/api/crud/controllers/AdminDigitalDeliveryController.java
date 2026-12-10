@@ -2,6 +2,7 @@ package com.api.crud.controllers;
 
 import com.api.crud.DTO.ChangeReasonRequestDTO;
 import com.api.crud.DTO.DigitalDeliveryResponseDTO;
+import com.api.crud.services.DigitalDeliveryCompletionService;
 import com.api.crud.services.DigitalDeliveryService;
 
 import jakarta.validation.Valid;
@@ -18,9 +19,12 @@ import java.util.List;
 public class AdminDigitalDeliveryController {
 
     private final DigitalDeliveryService deliveries;
+    private final DigitalDeliveryCompletionService completion;
 
-    public AdminDigitalDeliveryController(DigitalDeliveryService deliveries) {
+    public AdminDigitalDeliveryController(
+            DigitalDeliveryService deliveries, DigitalDeliveryCompletionService completion) {
         this.deliveries = deliveries;
+        this.completion = completion;
     }
 
     @GetMapping("/order/{orderId}")
@@ -33,7 +37,7 @@ public class AdminDigitalDeliveryController {
     public ResponseEntity<Void> confirm(
             Authentication authentication, @PathVariable @Positive Long id,
             @Valid @RequestBody ChangeReasonRequestDTO request) {
-        deliveries.confirmDelivery(authentication.getName(), id, request.getReason());
+        completion.confirmDelivery(authentication.getName(), id, request.getReason());
         return ResponseEntity.noContent().build();
     }
 

@@ -31,7 +31,11 @@ class StoreSaleTests {
     private static final ValidatorFactory VALIDATORS = Validation.buildDefaultValidatorFactory();
     private StoreSaleService service;
     private OrderService lifecycle;
+    private OrderFulfillmentService fulfillment;
+    private OrderExpirationService expiration;
+    private OrderQueryService queries;
     private OrderWorkflowDao workflow;
+    private ProductLockDao productLocks;
     private OrderDao orders;
     private UserDao users;
     private StoreSaleDao sales;
@@ -53,11 +57,15 @@ class StoreSaleTests {
     void setUp() {
         mapper = new ModelMapperConfig().modelMapper();
         workflow = mock(OrderWorkflowDao.class);
+        productLocks = mock(ProductLockDao.class);
         orders = mock(OrderDao.class);
         users = mock(UserDao.class);
         sales = mock(StoreSaleDao.class);
         returnDao = mock(PhysicalReturnDao.class);
         payments = mock(PaymentDao.class);
+        var shipments = mock(OrderShipmentStatusDao.class);
+        queries = new OrderQueryService(
+                orders, users, mock(OrderQueryDao.class), shipments, payments, mapper);
         OrderShippingService shipping = new OrderShippingService(mapper, VALIDATORS.getValidator());
         ReflectionTestUtils.setField(shipping, "flatRate", "0.00");
         cashier = new UserModel();
@@ -74,7 +82,7 @@ class StoreSaleTests {
         product.setNameProduct("Articulo comprado");
         product.setPriceProduct(new BigDecimal("100.00"));
         product.setStockProduct(5);
-        when(workflow.lockProduct(4L)).thenReturn(product);
+        when(productLocks.lockProduct(4L)).thenReturn(product);
         when(workflow.lockOrder(10L)).thenAnswer(call -> saved);
         when(orders.getOrderById(10L)).thenAnswer(call -> Optional.ofNullable(saved));
         when(sales.getByReference(anyString()))
@@ -108,16 +116,23 @@ class StoreSaleTests {
                 .save(any());
         returns =
                 new PhysicalReturnService(
-                        returnDao, workflow, users, mapper, VALIDATORS.getValidator());
+                        returnDao,
+                        workflow,
+                        users,
+                        mapper,
+                        VALIDATORS.getValidator(),
+                        new InventoryService(productLocks),
+                        mock(ReplacementShipmentDao.class));
         lifecycle =
                 new OrderService(
                         orders,
                         users,
                         workflow,
                         mapper,
-                        mock(DigitalDeliveryService.class),
                         shipping,
-                        payments);
+                        new InventoryService(productLocks));
+        fulfillment = new OrderFulfillmentService(users, workflow, shipments, shipping, lifecycle);
+        expiration = new OrderExpirationService(workflow, new InventoryService(productLocks));
         service =
                 new StoreSaleService(
                         sales,
@@ -129,7 +144,8 @@ class StoreSaleTests {
                         returns,
                         mapper,
                         new ObjectMapper(),
-                        VALIDATORS.getValidator());
+                        VALIDATORS.getValidator(),
+                        new InventoryService(productLocks));
     }
 
     private StoreSaleCreateRequestDTO request(boolean immediate) {
@@ -185,9 +201,9 @@ class StoreSaleTests {
         assertNotNull(result.getStoreSale().getPaidAt());
         assertNotNull(result.getStoreSale().getDeliveredAt());
         assertEquals(3, product.getStockProduct());
-        assertFalse(lifecycle.expireOrder(10L));
+        assertFalse(expiration.expireOrder(10L));
         verifyNoInteractions(payments);
-        assertDoesNotThrow(() -> lifecycle.getAdminOrder(10L));
+        assertDoesNotThrow(() -> queries.getAdminOrder(10L));
         assertNull(mapper.map(saved, OrderAdminListDTO.class).getUserId());
         assertNull(
                 mapper.map(saved.getItemsOrder().get(0), OrderItemAdminDetailDTO.class)
@@ -206,7 +222,7 @@ class StoreSaleTests {
         assertEquals("Articulo comprado", retry.getItemsOrder().get(0).getProductName());
         assertEquals(3, product.getStockProduct());
         verify(orders).saveOrder(any());
-        verify(workflow).lockProduct(4L);
+        verify(productLocks).lockProduct(4L);
         verify(workflow).saveAudit(any());
         request.getItems().get(0).setQuantity(1);
         assertThrows(
@@ -225,15 +241,15 @@ class StoreSaleTests {
         assertThrows(
                 BusinessConflictException.class,
                 () ->
-                        lifecycle.updateOrderStatus(
+                        fulfillment.updateOrderStatus(
                                 "operator@example.com",
                                 10L,
                                 OrderStatus.SHIPPED,
                                 "No corresponde"));
-        lifecycle.updateOrderStatus(
+        fulfillment.updateOrderStatus(
                 "operator@example.com", 10L, OrderStatus.DELIVERED, "Retiro realizado");
         LocalDateTime deliveredAt = saved.getStoreSale().getDeliveredAt();
-        lifecycle.updateOrderStatus(
+        fulfillment.updateOrderStatus(
                 "operator@example.com", 10L, OrderStatus.DELIVERED, "Reintento");
         assertEquals(deliveredAt, saved.getStoreSale().getDeliveredAt());
         assertNotNull(deliveredAt);
@@ -256,9 +272,9 @@ class StoreSaleTests {
         tracking.setCarrier("Transportista");
         tracking.setTrackingNumber("TRACK123");
         tracking.setReason("Despacho");
-        lifecycle.updateShipment("operator@example.com", 10L, tracking);
-        lifecycle.updateOrderStatus("operator@example.com", 10L, OrderStatus.SHIPPED, "Enviado");
-        lifecycle.updateOrderStatus(
+        fulfillment.updateShipment("operator@example.com", 10L, tracking);
+        fulfillment.updateOrderStatus("operator@example.com", 10L, OrderStatus.SHIPPED, "Enviado");
+        fulfillment.updateOrderStatus(
                 "operator@example.com", 10L, OrderStatus.DELIVERED, "Entregado");
         assertNotNull(saved.getShipmentTracking().getDeliveredAt());
         assertEquals("TERMINAL-123", saved.getStoreSale().getPaymentReference());
@@ -297,7 +313,7 @@ class StoreSaleTests {
         second.setActive(true);
         second.setPriceProduct(BigDecimal.TEN);
         second.setStockProduct(1);
-        when(workflow.lockProduct(5L)).thenReturn(second);
+        when(productLocks.lockProduct(5L)).thenReturn(second);
         var request = request(true);
         request.setItems(List.of(item(4, 2), item(5, 2)));
         assertThrows(
@@ -318,7 +334,7 @@ class StoreSaleTests {
         assertThrows(
                 BusinessConflictException.class,
                 () -> service.create("operator@example.com", request(true)));
-        when(workflow.lockProduct(4L)).thenReturn(new ProductDigital());
+        when(productLocks.lockProduct(4L)).thenReturn(new ProductDigital());
         assertThrows(
                 InvalidRequestException.class,
                 () -> service.create("operator@example.com", request(true)));
@@ -358,7 +374,7 @@ class StoreSaleTests {
         when(workflow.lockCart(9L)).thenReturn(Optional.of(cart));
         ReentrantLock lock = new ReentrantLock();
         // Models the shared database lock; a MySQL integration test remains necessary.
-        when(workflow.lockProduct(4L))
+        when(productLocks.lockProduct(4L))
                 .thenAnswer(
                         call -> {
                             lock.lock();
@@ -452,7 +468,7 @@ class StoreSaleTests {
         service.create("operator@example.com", request(true));
         assertThrows(
                 ResourceNotFoundException.class,
-                () -> lifecycle.getMyOrder("customer@example.com", 10L));
+                () -> queries.getMyOrder("customer@example.com", 10L));
         OrderItemDao items = mock(OrderItemDao.class);
         when(items.getOrderItemById(20L)).thenReturn(Optional.of(saved.getItemsOrder().get(0)));
         OrderItemService itemService = new OrderItemService(items, orders, users, mapper);
@@ -468,12 +484,13 @@ class StoreSaleTests {
                         mock(PaymentCheckoutPersistence.class),
                         mock(PaymentConfirmationService.class),
                         client,
+                        client,
                         mock(MercadoPagoWebhookVerifier.class),
                         payments,
                         orders,
                         users,
                         mapper,
-                        mock(ChargebackService.class));
+                        mock(ChargebackService.class), mock(LatePaymentService.class));
         assertThrows(
                 ResourceNotFoundException.class,
                 () -> paymentService.getMyPayments("customer@example.com", 10L));
@@ -484,7 +501,7 @@ class StoreSaleTests {
                         payments, orders, workflow, users, client, properties, mapper);
         assertThrows(
                 ResourceNotFoundException.class,
-                () -> checkout.prepare("customer@example.com", 10L));
+                () -> checkout.existingReference("customer@example.com", 10L));
         verifyNoInteractions(client);
     }
 

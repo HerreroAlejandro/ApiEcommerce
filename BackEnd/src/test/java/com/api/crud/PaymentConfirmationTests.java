@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.api.crud.config.ModelMapperConfig;
+import com.api.crud.exceptions.BusinessConflictException;
 import com.api.crud.exceptions.ExternalServiceException;
 import com.api.crud.models.entity.*;
 import com.api.crud.models.entity.Order;
@@ -11,7 +12,7 @@ import com.api.crud.models.enums.*;
 import com.api.crud.repositories.*;
 import com.api.crud.services.*;
 import com.api.crud.services.ChargebackService;
-import com.api.crud.services.MercadoPagoClient.VerifiedPayment;
+import com.api.crud.services.PaymentOrderReader.VerifiedPayment;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,7 +33,9 @@ class PaymentConfirmationTests {
     private List<ChargebackCase> chargebackHistory;
     private PaymentRefundAttemptDao attempts;
     private OrderWorkflowDao workflow;
+    private ProductLockDao productLocks;
     private OrderService orders;
+    private OrderExpirationService expiration;
     private DigitalDeliveryService deliveries;
     private PaymentConfirmationService service;
     private Order order;
@@ -59,17 +62,19 @@ class PaymentConfirmationTests {
                 .when(chargebackRecords)
                 .save(any());
         workflow = mock(OrderWorkflowDao.class);
+        productLocks = mock(ProductLockDao.class);
         orders = mock(OrderService.class);
+        expiration = mock(OrderExpirationService.class);
         deliveries = mock(DigitalDeliveryService.class);
         service =
                 new PaymentConfirmationService(
                         payments,
                         workflow,
                         deliveries,
-                        orders,
+                        expiration,
                         new ModelMapperConfig().modelMapper(),
                         refunds,
-                        attempts,
+                        new PaymentRefundConfirmationService(refunds, attempts, workflow, deliveries, orders),
                         new ChargebackLifecycle(
                                 chargebackRecords, refunds, workflow, orders, deliveries));
         version = Instant.now().truncatedTo(ChronoUnit.MICROS);
@@ -134,18 +139,10 @@ class PaymentConfirmationTests {
         order.setPurchaseDateOrder(LocalDateTime.now().minusHours(1));
         order.setExpiresAt(LocalDateTime.now().minusMinutes(1));
         order.setItemsOrder(List.of(new OrderItem(order, product, 1, checkout.getAmount())));
-        when(workflow.lockProduct(4L)).thenReturn(product);
-        OrderService expiration =
-                new OrderService(
-                        mock(OrderDao.class),
-                        mock(UserDao.class),
-                        workflow,
-                        new ModelMapperConfig().modelMapper(),
-                        deliveries,
-                        mock(OrderShippingService.class),
-                        payments);
+        when(productLocks.lockProduct(4L)).thenReturn(product);
+        var expirationService = new OrderExpirationService(workflow, new InventoryService(productLocks));
 
-        assertTrue(expiration.expireOrder(10L));
+        assertTrue(expirationService.expireOrder(10L));
         VerifiedPayment approved = snapshot("PAY1", "approved", "100.00", "0.00", version);
         service.apply(approved);
         service.apply(approved);
@@ -155,9 +152,9 @@ class PaymentConfirmationTests {
         assertEquals(PaymentReviewReason.LATE_APPROVAL, records.get("PAY1").getReviewReason());
         assertEquals(1, product.getStockProduct());
         assertFalse(order.isStockDeducted());
-        assertFalse(expiration.expireOrder(10L));
+        assertFalse(expirationService.expireOrder(10L));
         verify(deliveries, never()).enablePaidOrder(any());
-        verify(workflow).lockProduct(4L);
+        verify(productLocks).lockProduct(4L);
     }
 
     @Test
@@ -165,28 +162,20 @@ class PaymentConfirmationTests {
         order.setExpiresAt(LocalDateTime.now().plusMinutes(1));
         service.apply(snapshot("PAY1", "approved", "100.00", "0.00", version));
         order.setExpiresAt(LocalDateTime.now().minusMinutes(1));
-        OrderService expiration =
-                new OrderService(
-                        mock(OrderDao.class),
-                        mock(UserDao.class),
-                        workflow,
-                        new ModelMapperConfig().modelMapper(),
-                        deliveries,
-                        mock(OrderShippingService.class),
-                        payments);
+        var expirationService = new OrderExpirationService(workflow, new InventoryService(productLocks));
 
-        assertFalse(expiration.expireOrder(10L));
+        assertFalse(expirationService.expireOrder(10L));
         assertEquals(PaymentStatus.PAID, order.getPaymentStatus());
         assertEquals(OrderStatus.PENDING, order.getOrderStatus());
         assertTrue(order.isStockDeducted());
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
         verify(deliveries).enablePaidOrder(order);
     }
 
     @Test
     void ordersRecoverTimeoutBindingsAndProcessSeveralAttemptsUnderOneLock() {
         var remote =
-                new MercadoPagoClient.VerifiedOrder(
+                new PaymentOrderReader.VerifiedOrder(
                         "ORDTST123",
                         checkout.getReference(),
                         "99",
@@ -211,7 +200,7 @@ class PaymentConfirmationTests {
     void anotherProviderOrderCannotReuseTheSameExternalReference() {
         checkout.setProviderOrderId("ORDTST123");
         var remote =
-                new MercadoPagoClient.VerifiedOrder(
+                new PaymentOrderReader.VerifiedOrder(
                         "ORDTST999",
                         checkout.getReference(),
                         "99",
@@ -426,7 +415,7 @@ class PaymentConfirmationTests {
         when(users.getUserByEmail("admin@example.com")).thenReturn(Optional.of(admin));
         MercadoPagoClient client = mock(MercadoPagoClient.class);
         var remote =
-                new MercadoPagoClient.VerifiedOrder(
+                new PaymentOrderReader.VerifiedOrder(
                         "ORDTST123",
                         checkout.getReference(),
                         "99",
@@ -442,12 +431,13 @@ class PaymentConfirmationTests {
                         mock(PaymentCheckoutPersistence.class),
                         service,
                         client,
+                        client,
                         mock(MercadoPagoWebhookVerifier.class),
                         payments,
                         mock(OrderDao.class),
                         users,
                         new ModelMapperConfig().modelMapper(),
-                        mock(ChargebackService.class));
+                        mock(ChargebackService.class), mock(LatePaymentService.class));
 
         assertThrows(
                 ExternalServiceException.class,
@@ -480,8 +470,8 @@ class PaymentConfirmationTests {
         assertEquals("rejected", records.get("122").getProviderStatus());
         assertNotNull(records.get("123").getAcceptedAt());
         assertTrue(order.isStockDeducted());
-        verify(workflow, never()).lockProduct(anyLong());
-        verify(orders, never()).expireReservedOrder(any());
+        verify(productLocks, never()).lockProduct(anyLong());
+        verify(expiration, never()).expireReservedOrder(any());
         verify(deliveries).enablePaidOrder(order);
     }
 
@@ -516,6 +506,42 @@ class PaymentConfirmationTests {
         assertFalse(order.isStockDeducted());
         assertEquals(OrderStatus.EXPIRED, order.getOrderStatus());
         verify(deliveries, never()).enablePaidOrder(any());
+    }
+
+    @Test
+    void verifiedLatePaymentCanReopenThePurchaseOnlyWhenStockCanBeReserved() {
+        order.setOrderStatus(OrderStatus.EXPIRED);
+        order.setStockDeducted(false);
+        var product = new ProductPhysical();
+        product.setIdProduct(4L);
+        product.setStockProduct(0);
+        order.setItemsOrder(List.of(new OrderItem(order, product, 1, checkout.getAmount())));
+        when(productLocks.lockProduct(4L)).thenReturn(product);
+        var remotePayment = snapshot("PAY1", "approved", "100.00", "0.00", version);
+        service.apply(remotePayment);
+        Payment stored = records.get("PAY1");
+        when(payments.getById(stored.getId())).thenReturn(Optional.of(stored));
+        var remoteOrder = new PaymentOrderReader.VerifiedOrder(
+                "ORDTST123", checkout.getReference(), "99", "ARS", checkout.getAmount(), false,
+                List.of(remotePayment));
+        var latePayments = new LatePaymentService(
+                payments, workflow, deliveries, new ModelMapperConfig().modelMapper(), refunds,
+                new InventoryService(productLocks));
+
+        assertThrows(BusinessConflictException.class,
+                () -> latePayments.continueLateApproval(remoteOrder, stored.getId(), 7L, "Continuar"));
+        assertEquals(OrderStatus.EXPIRED, order.getOrderStatus());
+        assertEquals(PaymentStatus.REVIEW, order.getPaymentStatus());
+        assertFalse(order.isStockDeducted());
+
+        product.setStockProduct(1);
+        latePayments.continueLateApproval(remoteOrder, stored.getId(), 7L, "Continuar");
+
+        assertEquals(OrderStatus.PENDING, order.getOrderStatus());
+        assertEquals(PaymentStatus.PAID, order.getPaymentStatus());
+        assertTrue(order.isStockDeducted());
+        assertEquals(0, product.getStockProduct());
+        verify(deliveries).restorePaidOrderAccess(order);
     }
 
     @Test
@@ -780,7 +806,7 @@ class PaymentConfirmationTests {
         service.apply(corrected);
         verify(deliveries).restorePaidOrderAccess(order);
         verify(deliveries).enablePaidOrder(order);
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
         var audits = org.mockito.ArgumentCaptor.forClass(OrderChangeAudit.class);
         verify(workflow, atLeastOnce()).saveAudit(audits.capture());
         assertEquals(
@@ -812,7 +838,7 @@ class PaymentConfirmationTests {
         service.apply(corrected);
         assertEquals(PaymentStatus.PAID, order.getPaymentStatus());
         verify(deliveries).restorePaidOrderAccess(order);
-        verify(orders, never()).expireReservedOrder(any());
+        verify(expiration, never()).expireReservedOrder(any());
     }
 
     @Test

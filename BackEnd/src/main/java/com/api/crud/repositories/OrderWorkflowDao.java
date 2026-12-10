@@ -1,16 +1,14 @@
 package com.api.crud.repositories;
 
-import com.api.crud.models.entity.*;
-import com.api.crud.models.enums.*;
-
-import org.springframework.data.domain.*;
+import com.api.crud.models.entity.Cart;
+import com.api.crud.models.entity.Order;
+import com.api.crud.models.entity.OrderChangeAudit;
 
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.List;
+import java.util.Optional;
 
 public interface OrderWorkflowDao {
-
-    boolean isShipmentReturned(Long orderId);
 
     void lockUser(Long id);
 
@@ -18,27 +16,12 @@ public interface OrderWorkflowDao {
 
     Optional<Cart> lockCart(Long userId);
 
-    Product lockProduct(Long id);
-
     Order lockOrder(Long id);
 
     void saveAudit(OrderChangeAudit audit);
-
-    Page<OrderChangeAudit> getOrderHistory(Long orderId, Pageable pageable);
 
     void flush();
 
     List<Long> getExpiredOrderIds(
             LocalDateTime now, LocalDateTime legacyCutoff, long afterId, int limit);
-
-    Page<Order> search(
-            Long userId,
-            String email,
-            OrderStatus status,
-            PaymentStatus payment,
-            LocalDateTime start,
-            LocalDateTime end,
-            Pageable pageable);
-
-    Page<Order> getOperationalQueue(boolean includePaymentReview, Pageable pageable);
 }

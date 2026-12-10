@@ -8,6 +8,7 @@ import com.api.crud.DTO.*;
 import com.api.crud.controllers.OrderController;
 import com.api.crud.exceptions.GlobalExceptionHandler;
 import com.api.crud.exceptions.InputValidationHandler;
+import com.api.crud.services.OrderQueryService;
 import com.api.crud.services.OrderService;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -29,7 +30,7 @@ class ShippingControllerTests {
     void setUp() {
         orders = mock(OrderService.class);
         mvc =
-                MockMvcBuilders.standaloneSetup(new OrderController(orders))
+                MockMvcBuilders.standaloneSetup(new OrderController(orders, mock(OrderQueryService.class)))
                         .setControllerAdvice(
                                 new InputValidationHandler(), new GlobalExceptionHandler())
                         .build();

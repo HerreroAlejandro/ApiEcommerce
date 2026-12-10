@@ -1,10 +1,13 @@
 package com.api.crud.repositories.impl;
 
+import com.api.crud.exceptions.BusinessConflictException;
 import com.api.crud.models.entity.Product;
 import com.api.crud.models.enums.ProductType;
 import com.api.crud.repositories.ProductDao;
+import com.api.crud.repositories.ProductLockDao;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.NoResultException;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.TypedQuery;
@@ -22,12 +25,21 @@ import java.util.Optional;
 
 @Repository
 @Transactional
-public class ProductDaoImp implements ProductDao {
+public class ProductDaoImp implements ProductDao, ProductLockDao {
 
     private static final Logger logger = LoggerFactory.getLogger(ProductDaoImp.class);
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    @Override
+    @Transactional(Transactional.TxType.MANDATORY)
+    public Product lockProduct(Long id) {
+        Product product = entityManager.find(Product.class, id);
+        if (product == null) throw new BusinessConflictException("Producto no disponible");
+        entityManager.refresh(product, LockModeType.PESSIMISTIC_WRITE);
+        return product;
+    }
 
     @Override
     public void saveProduct(Product product) {

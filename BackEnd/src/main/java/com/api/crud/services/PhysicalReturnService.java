@@ -31,18 +31,24 @@ public class PhysicalReturnService {
     private final UserDao users;
     private final ModelMapper mapper;
     private final Validator validator;
+    private final InventoryService inventory;
+    private final ReplacementShipmentDao replacements;
 
     public PhysicalReturnService(
             PhysicalReturnDao returns,
             OrderWorkflowDao workflow,
             UserDao users,
             ModelMapper mapper,
-            Validator validator) {
+            Validator validator,
+            InventoryService inventory,
+            ReplacementShipmentDao replacements) {
         this.returns = returns;
         this.workflow = workflow;
         this.users = users;
         this.mapper = mapper;
         this.validator = validator;
+        this.inventory = inventory;
+        this.replacements = replacements;
     }
 
     private UserModel staff(String email, boolean adminOnly) {
@@ -172,29 +178,22 @@ public class PhysicalReturnService {
                                             || before.getRestockedQuantity()
                                                     != line.getRestockedQuantity();
                                 });
-        if (!changed)
-            return response(
-                    result); // Validate every stock change before applying any, using the same
-        // product lock order as
-        // checkout.
-        Map<ProductPhysical, Integer> stocks = new LinkedHashMap<>();
+        if (!changed) return response(result);
+
+        Map<ProductPhysical, Long> quantitiesToRestock = new LinkedHashMap<>();
         for (OrderItem item : physical) {
             ProductPhysical product =
                     (ProductPhysical)
-                            workflow.lockProduct(item.getProductOrderItem().getIdProduct());
+                            inventory.lockProduct(item.getProductOrderItem().getIdProduct());
             var line = received.get(item.getIdOrderItem());
             if (line == null) continue;
             var before = previous.get(item.getIdOrderItem());
             int quantity =
                     line.getRestockedQuantity()
                             - (before == null ? 0 : before.getRestockedQuantity());
-            long updated =
-                    (long) stocks.getOrDefault(product, product.getStockProduct()) + quantity;
-            if (updated > Integer.MAX_VALUE)
-                throw new BusinessConflictException("Stock fuera del limite admitido");
-            stocks.put(product, (int) updated);
+            quantitiesToRestock.merge(product, (long) quantity, Long::sum);
         }
-        stocks.forEach(ProductPhysical::setStockProduct);
+        inventory.restockReceivedProducts(quantitiesToRestock);
         for (OrderItem item : physical) {
             var line = received.get(item.getIdOrderItem());
             if (line == null) continue;
@@ -259,6 +258,9 @@ public class PhysicalReturnService {
                                 item ->
                                         item.getProductOrderItem() instanceof ProductPhysical
                                                 && item.getFulfillmentQuantity() > 0)) return;
+        if (replacements.findByOrderId(order.getIdOrder()).stream()
+                .anyMatch(shipment -> shipment.getStatus() != ReplacementShipmentStatus.CANCELED))
+            throw new BusinessConflictException("El pedido tiene unidades asignadas a un reemplazo");
         PhysicalReturn result = returns.getByOrderId(order.getIdOrder()).orElse(null);
         if (result == null || result.getStatus() == PhysicalReturnStatus.REQUESTED)
             throw new BusinessConflictException(
@@ -285,6 +287,13 @@ public class PhysicalReturnService {
                 || (order.getOrderStatus() != OrderStatus.SHIPPED
                         && order.getOrderStatus() != OrderStatus.DELIVERED)) return;
         PhysicalReturn result = returns.getByOrderId(order.getIdOrder()).orElse(null);
+        long replaced = replacements.findByOrderId(order.getIdOrder()).stream()
+                .filter(shipment -> shipment.getStatus() != ReplacementShipmentStatus.CANCELED)
+                .filter(shipment -> shipment.getItem().getIdOrderItem().equals(item.getIdOrderItem()))
+                .mapToLong(ReplacementShipment::getQuantity)
+                .sum();
+        if (requestedQuantity + replaced > item.getAmountOrderItem())
+            throw new BusinessConflictException("Hay unidades asignadas a un reemplazo");
         if (result != null && result.getStatus() == PhysicalReturnStatus.WAIVED) return;
         int received =
                 result == null
@@ -293,7 +302,7 @@ public class PhysicalReturnService {
                                 .filter(line -> line.getOrderItemId().equals(item.getIdOrderItem()))
                                 .mapToInt(PhysicalReturnLine::getReceivedQuantity)
                                 .sum();
-        if (received < requestedQuantity - item.getCanceledQuantity())
+        if (received < requestedQuantity - item.getCanceledQuantity() + replaced)
             throw new BusinessConflictException(
                     "Debe recibir esas unidades o registrar una excepcion antes de reembolsarlas");
     }

@@ -3,7 +3,6 @@ package com.api.crud.services;
 import com.api.crud.DTO.ItemRefundRequestDTO;
 import com.api.crud.DTO.PaymentRefundAttemptResponseDTO;
 import com.api.crud.DTO.PaymentRefundResponseDTO;
-import com.api.crud.config.MercadoPagoProperties;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
 import com.api.crud.models.enums.*;
@@ -37,34 +36,34 @@ public class PaymentRefundPersistence {
     private final PaymentRefundDao refunds;
     private final OrderWorkflowDao workflow;
     private final UserDao users;
-    private final MercadoPagoProperties properties;
-    private final MercadoPagoClient client;
+    private final OnlinePaymentSettings properties;
     private final DigitalDeliveryService deliveries;
     private final ModelMapper mapper;
     private final PhysicalReturnService physicalReturns;
     private final PaymentRefundAttemptDao attempts;
+    private final InventoryService inventory;
 
     public PaymentRefundPersistence(
             PaymentDao payments,
             PaymentRefundDao refunds,
             OrderWorkflowDao workflow,
             UserDao users,
-            MercadoPagoProperties properties,
-            MercadoPagoClient client,
+            OnlinePaymentSettings properties,
             DigitalDeliveryService deliveries,
             ModelMapper mapper,
             PhysicalReturnService physicalReturns,
-            PaymentRefundAttemptDao attempts) {
+            PaymentRefundAttemptDao attempts,
+            InventoryService inventory) {
         this.payments = payments;
         this.refunds = refunds;
         this.workflow = workflow;
         this.users = users;
         this.properties = properties;
-        this.client = client;
         this.deliveries = deliveries;
         this.mapper = mapper;
         this.physicalReturns = physicalReturns;
         this.attempts = attempts;
+        this.inventory = inventory;
     }
 
     private UserModel admin(String email) {
@@ -205,7 +204,7 @@ public class PaymentRefundPersistence {
         refund.setStatus(PaymentRefundStatus.REQUESTED);
         refund.setRequestedAt(Instant.now());
         reserveRefundItems(order, refund);
-        order.setPaymentStatus(PaymentStatus.REVIEW);
+        OrderTransitions.holdPaymentForReview(order);
         refunds.save(refund);
         refund.setCurrentAttemptId(refund.getId());
         attempts.save(newAttempt(refund, actor.getId(), refund.getReason(), null));
@@ -233,11 +232,8 @@ public class PaymentRefundPersistence {
                         && item.getProductOrderItem() instanceof ProductPhysical) {
                     ProductPhysical product =
                             (ProductPhysical)
-                                    workflow.lockProduct(item.getProductOrderItem().getIdProduct());
-                    long stock = (long) product.getStockProduct() + quantity;
-                    if (stock > Integer.MAX_VALUE)
-                        throw new BusinessConflictException("Stock fuera del limite admitido");
-                    product.setStockProduct((int) stock);
+                                    inventory.lockProduct(item.getProductOrderItem().getIdProduct());
+                    inventory.releaseLockedUnits(product, quantity);
                 }
                 item.setCanceledQuantity(item.getCanceledQuantity() + quantity);
             }
@@ -338,7 +334,7 @@ public class PaymentRefundPersistence {
         refund.setRequestedAt(Instant.now());
         // Hold fulfillment only for the purchase's payment; an extra payment must not stop it.
         if (payment.getProviderPaymentId().equals(order.getProviderPaymentId())) {
-            order.setPaymentStatus(PaymentStatus.REVIEW);
+            OrderTransitions.holdPaymentForReview(order);
             deliveries.revokeOrder(order);
         }
         refunds.save(refund);
@@ -348,9 +344,13 @@ public class PaymentRefundPersistence {
         return refund.getId();
     }
 
-    @Transactional(timeout = 25)
+    @Transactional
     public String prepareRetry(
-            String email, Long paymentId, String previousAttemptId, String reason) {
+            String email,
+            Long paymentId,
+            String previousAttemptId,
+            String reason,
+            PaymentOrderReader.VerifiedOrder remote) {
         UserModel actor = admin(email);
         properties.requireEnabled();
         if (reason == null
@@ -389,7 +389,7 @@ public class PaymentRefundPersistence {
         refundable(payment);
         if (payment.getProviderPaymentId().equals(order.getProviderPaymentId())
                 && !refund.isItemized()) physicalReturns.requireRefundReady(order);
-        verifyRejection(refund, client.getOrder(refund.getProviderOrderId()));
+        verifyRejection(refund, remote);
         refund.setCurrentAttemptId(UUID.randomUUID().toString());
         refund.setAttemptNumber(Math.incrementExact(refund.getAttemptNumber()));
         refund.setStatus(PaymentRefundStatus.REQUESTED);
@@ -440,19 +440,12 @@ public class PaymentRefundPersistence {
         return attempt;
     }
 
-    // The request and its key were committed before this transaction/network operation.
-    @Transactional(timeout = 40)
-    public void dispatch(String email, String refundId) {
+    @Transactional
+    public RefundGateway.RefundRequest pendingDispatch(String email, String refundId) {
         admin(email);
         properties.requireEnabled();
-        PaymentRefund initial =
-                refunds.getById(refundId).orElseThrow(ResourceNotFoundException::new);
-        workflow.lockOrder(initial.getPayment().getCheckout().getOrder().getIdOrder());
-        PaymentRefund refund =
-                refunds.getById(refundId).orElseThrow(ResourceNotFoundException::new);
-        refunds.refresh(refund);
-        if (refund.getStatus() == PaymentRefundStatus.CONFIRMED
-                || refund.getStatus() == PaymentRefundStatus.REJECTED) return;
+        PaymentRefund refund = lockRefund(refundId);
+        if (refund.getStatus() != PaymentRefundStatus.REQUESTED) return null;
         PaymentRefundAttempt attempt = currentAttempt(refund);
         Payment payment = refund.getPayment();
         payments.refreshPayment(payment);
@@ -463,43 +456,75 @@ public class PaymentRefundPersistence {
             throw new BusinessConflictException(
                     "El pago cambio durante el reembolso; sincronice y revise la operacion");
         }
-        if (refund.getStatus() == PaymentRefundStatus.PROCESSING) return;
-        MercadoPagoClient.RefundReceipt receipt;
-        try {
-            receipt = client.refundPayment(refund);
-        } catch (RefundRejectedException rejection) {
-            verifyRejection(refund, client.getOrder(refund.getProviderOrderId()));
-            String description =
-                    switch (rejection.getProviderCode()) {
-                        case "refund_amount_exceeds" ->
-                                "El importe solicitado supera el disponible para reembolso";
-                        case "transaction_not_found" ->
-                                "Mercado Pago rechazo el identificador de la transaccion";
-                        case "cannot_refund_order" ->
-                                "Mercado Pago no permite reembolsar la orden en su estado actual";
-                        default ->
-                                throw new ExternalServiceException(
-                                        "El rechazo del reembolso requiere revision");
-                    };
-            refund.setStatus(PaymentRefundStatus.REJECTED);
-            refund.setRejectedAt(Instant.now());
-            refund.setRejectionCode(rejection.getProviderCode());
-            refund.setRejectionReason(description);
-            attempt.setStatus(PaymentRefundStatus.REJECTED);
-            attempt.setRejectedAt(refund.getRejectedAt());
-            attempt.setRejectionCode(refund.getRejectionCode());
-            attempt.setRejectionReason(description);
-            audit(refund, null, "REFUND_REJECTED", "REQUESTED", "REJECTED");
-            return;
-        }
-        refund.setProviderRefundId(receipt.id());
-        refund.setStatus(PaymentRefundStatus.PROCESSING);
-        attempt.setProviderRefundId(receipt.id());
-        attempt.setStatus(PaymentRefundStatus.PROCESSING);
-        audit(refund, null, "REFUND_ACCEPTED", "REQUESTED", "PROCESSING");
+        return new RefundGateway.RefundRequest(
+                refund.getProviderOrderId(),
+                payment.getProviderPaymentId(),
+                refund.getAmount(),
+                attempt.getId());
     }
 
-    private void verifyRejection(PaymentRefund refund, MercadoPagoClient.VerifiedOrder remote) {
+    private PaymentRefund lockRefund(String refundId) {
+        PaymentRefund initial =
+                refunds.getById(refundId).orElseThrow(ResourceNotFoundException::new);
+        workflow.lockOrder(initial.getPayment().getCheckout().getOrder().getIdOrder());
+        PaymentRefund refund =
+                refunds.getById(refundId).orElseThrow(ResourceNotFoundException::new);
+        refunds.refresh(refund);
+        return refund;
+    }
+
+    @Transactional
+    public void recordAcceptance(
+            String refundId, String attemptId, RefundGateway.RefundReceipt receipt) {
+        PaymentRefund refund = lockRefund(refundId);
+        if (!attemptId.equals(refund.getCurrentAttemptId())
+                || refund.getStatus() == PaymentRefundStatus.REJECTED) return;
+        PaymentRefundAttempt attempt = currentAttempt(refund);
+        if (attempt.getStatus() != PaymentRefundStatus.REQUESTED) return;
+
+        refund.setProviderRefundId(receipt.id());
+        attempt.setProviderRefundId(receipt.id());
+        attempt.setStatus(PaymentRefundStatus.PROCESSING);
+        // A notification may already have confirmed the refund while the POST was in flight.
+        if (refund.getStatus() == PaymentRefundStatus.REQUESTED) {
+            refund.setStatus(PaymentRefundStatus.PROCESSING);
+            audit(refund, null, "REFUND_ACCEPTED", "REQUESTED", "PROCESSING");
+        }
+    }
+
+    @Transactional
+    public void recordRejection(
+            String refundId, String attemptId, String code, PaymentOrderReader.VerifiedOrder remote) {
+        PaymentRefund refund = lockRefund(refundId);
+        if (!attemptId.equals(refund.getCurrentAttemptId())
+                || refund.getStatus() != PaymentRefundStatus.REQUESTED) return;
+        PaymentRefundAttempt attempt = currentAttempt(refund);
+        payments.refreshPayment(refund.getPayment());
+        verifyRejection(refund, remote);
+        String description =
+                switch (code) {
+                    case "refund_amount_exceeds" ->
+                            "El importe solicitado supera el disponible para reembolso";
+                    case "transaction_not_found" ->
+                            "Mercado Pago rechazo el identificador de la transaccion";
+                    case "cannot_refund_order" ->
+                            "Mercado Pago no permite reembolsar la orden en su estado actual";
+                    default ->
+                            throw new ExternalServiceException(
+                                    "El rechazo del reembolso requiere revision");
+                };
+        refund.setStatus(PaymentRefundStatus.REJECTED);
+        refund.setRejectedAt(Instant.now());
+        refund.setRejectionCode(code);
+        refund.setRejectionReason(description);
+        attempt.setStatus(PaymentRefundStatus.REJECTED);
+        attempt.setRejectedAt(refund.getRejectedAt());
+        attempt.setRejectionCode(code);
+        attempt.setRejectionReason(description);
+        audit(refund, null, "REFUND_REJECTED", "REQUESTED", "REJECTED");
+    }
+
+    private void verifyRejection(PaymentRefund refund, PaymentOrderReader.VerifiedOrder remote) {
         Payment payment = refund.getPayment();
         PaymentCheckout checkout = payment.getCheckout();
         boolean matches =
@@ -515,7 +540,7 @@ public class PaymentRefundPersistence {
                                 .contains(payment.getProviderPaymentId());
         var snapshots =
                 remote == null || remote.payments() == null
-                        ? List.<MercadoPagoClient.VerifiedPayment>of()
+                        ? List.<PaymentOrderReader.VerifiedPayment>of()
                         : remote.payments().stream()
                                 .filter(
                                         snapshot ->
@@ -533,6 +558,7 @@ public class PaymentRefundPersistence {
                 || !checkout.getCurrency().equals(snapshot.currency())
                 || checkout.isLiveMode() != snapshot.liveMode()
                 || payment.getAmount().compareTo(snapshot.amount()) != 0
+                || refund.getPreviouslyRefundedAmount().compareTo(payment.getRefundedAmount()) != 0
                 || refund.getPreviouslyRefundedAmount().compareTo(snapshot.refundedAmount()) != 0
                 || snapshot.updatedAt() == null
                 || (payment.getProviderUpdatedAt() != null

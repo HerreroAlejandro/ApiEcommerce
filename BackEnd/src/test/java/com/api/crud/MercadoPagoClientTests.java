@@ -13,6 +13,8 @@ import com.api.crud.exceptions.ExternalServiceException;
 import com.api.crud.exceptions.RefundRejectedException;
 import com.api.crud.models.entity.*;
 import com.api.crud.services.MercadoPagoClient;
+import com.api.crud.services.CheckoutGateway;
+import com.api.crud.services.RefundGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -64,7 +66,7 @@ class MercadoPagoClientTests {
             when(response.body()).thenReturn("{\"error\":\"" + rejection.getValue() + "\"}");
             assertEquals(
                     rejection.getValue(),
-                    assertThrows(RefundRejectedException.class, () -> client.refundPayment(refund))
+                    assertThrows(RefundRejectedException.class, () -> client.refundPayment(refundRequest(refund)))
                             .getProviderCode());
         }
         for (String code :
@@ -75,16 +77,16 @@ class MercadoPagoClientTests {
                         "unknown_error")) {
             when(response.statusCode()).thenReturn(409);
             when(response.body()).thenReturn("{\"error\":\"" + code + "\"}");
-            assertThrowsExactly(ExternalServiceException.class, () -> client.refundPayment(refund));
+            assertThrowsExactly(ExternalServiceException.class, () -> client.refundPayment(refundRequest(refund)));
         }
         for (int status : List.of(401, 403, 429, 500)) {
             when(response.statusCode()).thenReturn(status);
             when(response.body()).thenReturn("{\"error\":\"cannot_refund_order\"}");
-            assertThrowsExactly(ExternalServiceException.class, () -> client.refundPayment(refund));
+            assertThrowsExactly(ExternalServiceException.class, () -> client.refundPayment(refundRequest(refund)));
         }
         when(response.statusCode()).thenReturn(400);
         when(response.body()).thenReturn("not-json");
-        assertThrowsExactly(ExternalServiceException.class, () -> client.refundPayment(refund));
+        assertThrowsExactly(ExternalServiceException.class, () -> client.refundPayment(refundRequest(refund)));
     }
 
     @Test
@@ -105,22 +107,22 @@ class MercadoPagoClientTests {
         refund.setProviderOrderId("ORDTST123");
         refund.setPayment(payment);
         refund.setAmount(new BigDecimal("80.00"));
-        assertEquals("REF123", client.refundPayment(refund).id());
+        assertEquals("REF123", client.refundPayment(refundRequest(refund)).id());
         assertEquals("/v1/orders/ORDTST123/refund", client.path);
         assertEquals(refund.getId(), client.key);
         assertEquals(1, client.payload.path("transactions").size());
         assertEquals("PAY123", client.payload.path("transactions").get(0).path("id").asText());
         assertEquals("80.00", client.payload.path("transactions").get(0).path("amount").asText());
         JsonNode firstBody = client.payload.deepCopy();
-        client.refundPayment(refund);
+        client.refundPayment(refundRequest(refund));
         assertEquals(firstBody, client.payload);
         assertEquals(refund.getId(), client.key);
         refund.setCurrentAttemptId("7126952c-0de6-4d25-a07d-717c496cd30c");
-        client.refundPayment(refund);
+        client.refundPayment(refundRequest(refund));
         assertEquals(refund.getCurrentAttemptId(), client.key);
         assertEquals(firstBody, client.payload);
         refund.setProviderOrderId("ORDTST999");
-        assertThrows(ExternalServiceException.class, () -> client.refundPayment(refund));
+        assertThrows(ExternalServiceException.class, () -> client.refundPayment(refundRequest(refund)));
     }
 
     @Test
@@ -240,7 +242,7 @@ class MercadoPagoClientTests {
         PaymentCheckout checkout = checkout();
         checkout.setCreatedAt(Instant.parse("2026-11-09T12:00:00.123456Z"));
         checkout.setExpiresAt(Instant.parse("2026-11-09T12:29:59.987654Z"));
-        JsonNode body = new ObjectMapper().readTree(client.prepareOrderRequest(checkout));
+        JsonNode body = new ObjectMapper().readTree(client.prepareOrderRequest(checkout, client.getExcludedPaymentTypes()));
         String expiration = body.path("expiration_time").asText();
         assertEquals("PT29M59S", expiration);
         assertTrue(
@@ -248,7 +250,7 @@ class MercadoPagoClientTests {
                         .plus(java.time.Duration.parse(expiration))
                         .isBefore(checkout.getExpiresAt()));
         checkout.setExpiresAt(checkout.getCreatedAt().plusMillis(500));
-        assertThrows(BusinessConflictException.class, () -> client.prepareOrderRequest(checkout));
+        assertThrows(BusinessConflictException.class, () -> client.prepareOrderRequest(checkout, client.getExcludedPaymentTypes()));
     }
 
     @Test
@@ -264,8 +266,8 @@ class MercadoPagoClientTests {
  "external_reference":"reference-1","user_id":"99","currency":"ARS","total_amount":"250.00"}
 """);
         PaymentCheckout checkout = checkout();
-        checkout.setRequestBody(client.prepareOrderRequest(checkout));
-        client.createOrder(checkout);
+        checkout.setRequestBody(client.prepareOrderRequest(checkout, client.getExcludedPaymentTypes()));
+        client.createOrder(checkoutRequest(checkout));
         JsonNode original = client.payload.deepCopy();
         assertEquals("/v1/orders", client.path);
         assertEquals("reference-1", client.key);
@@ -295,10 +297,10 @@ class MercadoPagoClientTests {
         assertFalse(client.payload.has("access_token"));
         assertFalse(client.payload.has("notification_url"));
         properties.setReturnUrl("https://changed.example");
-        client.createOrder(checkout);
+        client.createOrder(checkoutRequest(checkout));
         assertEquals(original, client.payload);
         checkout.setCollectorId("100");
-        assertThrows(ExternalServiceException.class, () -> client.createOrder(checkout));
+        assertThrows(ExternalServiceException.class, () -> client.createOrder(checkoutRequest(checkout)));
     }
 
     private JsonNode remoteOrder() throws Exception {
@@ -487,15 +489,27 @@ class MercadoPagoClientTests {
         PaymentCheckout legacyCheckout = checkout();
         ObjectNode legacyBody =
                 (ObjectNode)
-                        new ObjectMapper().readTree(client.prepareOrderRequest(legacyCheckout));
+                        new ObjectMapper().readTree(client.prepareOrderRequest(legacyCheckout, client.getExcludedPaymentTypes()));
         ((ObjectNode) legacyBody.path("config").path("online").path("retries"))
                 .put("allowed", false);
         String persistedRequest = legacyBody.toString();
         legacyCheckout.setRequestBody(persistedRequest);
-        client.createOrder(legacyCheckout);
-        client.createOrder(legacyCheckout);
+        client.createOrder(checkoutRequest(legacyCheckout));
+        client.createOrder(checkoutRequest(legacyCheckout));
         assertEquals(legacyBody, client.payload);
         assertEquals(persistedRequest, legacyCheckout.getRequestBody());
         assertEquals(legacyCheckout.getReference(), client.key);
+    }
+
+    private RefundGateway.RefundRequest refundRequest(PaymentRefund refund) {
+        return new RefundGateway.RefundRequest(
+                refund.getProviderOrderId(), refund.getPayment().getProviderPaymentId(),
+                refund.getAmount(), refund.getCurrentAttemptId());
+    }
+
+    private CheckoutGateway.CheckoutRequest checkoutRequest(PaymentCheckout checkout) {
+        return new CheckoutGateway.CheckoutRequest(
+                checkout.getReference(), checkout.getRequestBody(), checkout.getCollectorId(),
+                checkout.getCurrency(), checkout.getAmount(), checkout.isLiveMode());
     }
 }

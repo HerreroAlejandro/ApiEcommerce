@@ -32,9 +32,7 @@ public class DigitalDeliveryService {
 
     private final OrderDao orders;
 
-    private final OrderWorkflowDao workflow;
-
-    private final UserDao users;
+    private final DigitalDeliveryWorkflow workflow;
 
     private final ModelMapper mapper;
 
@@ -51,14 +49,12 @@ public class DigitalDeliveryService {
     public DigitalDeliveryService(
             DigitalDeliveryDao deliveries,
             OrderDao orders,
-            OrderWorkflowDao workflow,
-            UserDao users,
+            DigitalDeliveryWorkflow workflow,
             ModelMapper mapper,
             DigitalFileGateway files) {
         this.deliveries = deliveries;
         this.orders = orders;
         this.workflow = workflow;
-        this.users = users;
         this.mapper = mapper;
         this.files = files;
     }
@@ -69,21 +65,8 @@ public class DigitalDeliveryService {
             throw new IllegalStateException("La duracion del permiso debe ser positiva");
     }
 
-    private UserModel user(String email) {
-        return users.getUserByEmail(email).orElseThrow(UnauthenticatedException::new);
-    }
-
-    private void requirePaid(Order order) {
-        if ((order.getPaymentStatus() != PaymentStatus.PAID
-                        && order.getPaymentStatus() != PaymentStatus.PARTIALLY_REFUNDED)
-                || order.getOrderStatus() == OrderStatus.CANCELED
-                || order.getOrderStatus() == OrderStatus.EXPIRED) {
-            throw new BusinessConflictException("La compra no habilita la descarga");
-        }
-    }
-
     public List<DigitalDeliveryResponseDTO> getMyDeliveries(String email, Long orderId) {
-        UserModel buyer = user(email);
+        UserModel buyer = workflow.user(email);
         orders.getOrderById(orderId)
                 .filter(
                         order ->
@@ -96,23 +79,16 @@ public class DigitalDeliveryService {
     }
 
     public List<DigitalDeliveryResponseDTO> getAdminDeliveries(String email, Long orderId) {
-        requireStaff(user(email));
+        workflow.staff(email);
         orders.getOrderById(orderId).orElseThrow(ResourceNotFoundException::new);
         return deliveries.getByOrderId(orderId).stream()
                 .map(this::describe)
                 .toList();
     }
 
-    private void requireStaff(UserModel actor) {
-        if (actor.getRoleNames().stream()
-                .noneMatch(role -> role.equals("ADMIN") || role.equals("SUPPORT"))) {
-            throw new ForbiddenOperationException();
-        }
-    }
-
     @Transactional(propagation = Propagation.MANDATORY)
     public void enablePaidOrder(Order order) {
-        requirePaid(order);
+        workflow.requirePaid(order);
         Set<Long> existing = new HashSet<>();
         boolean enabled = false;
         deliveries
@@ -164,7 +140,7 @@ public class DigitalDeliveryService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void restorePaidOrderAccess(Order order) {
-        requirePaid(order);
+        workflow.requirePaid(order);
         enablePaidOrder(order);
         for (DigitalDelivery delivery : deliveries.getByOrderId(order.getIdOrder())) {
             if (delivery.getStatus() != DigitalDeliveryStatus.REVOKED
@@ -179,30 +155,9 @@ public class DigitalDeliveryService {
         }
     }
 
-    private DigitalDelivery lockDelivery(String email, Long id, boolean staff) {
-        UserModel actor = user(email);
-        if (staff) {
-            requireStaff(actor);
-        }
-        DigitalDelivery found = deliveries.getById(id).orElseThrow(ResourceNotFoundException::new);
-        if (!staff
-                && (found.getOrderItem().getOrder().getUserOrder() == null
-                        || found.getOrderItem().getOrder().getUserOrder().getId()
-                                != actor.getId())) {
-            throw new ResourceNotFoundException();
-        }
-        // All operations lock order before delivery, including payment/refund.
-        Order order = workflow.lockOrder(found.getOrderItem().getOrder().getIdOrder());
-        if (!staff
-                && (order.getUserOrder() == null || order.getUserOrder().getId() != actor.getId()))
-            throw new ResourceNotFoundException();
-        requirePaid(order);
-        return deliveries.lockById(id).orElseThrow(ResourceNotFoundException::new);
-    }
-
     @Transactional
     public DownloadTokenResponseDTO issueToken(String email, Long id) {
-        DigitalDelivery delivery = lockDelivery(email, id, false);
+        DigitalDelivery delivery = workflow.lockForBuyer(email, id, true).delivery();
         requireDownloadAvailable(delivery);
         files.validateSource(delivery.getSourceUrl());
         byte[] bytes = new byte[32];
@@ -219,7 +174,8 @@ public class DigitalDeliveryService {
 
     @Transactional
     public DownloadGrant claim(String email, Long id, String token) {
-        DigitalDelivery delivery = lockDelivery(email, id, false);
+        var locked = workflow.lockForBuyer(email, id, true);
+        DigitalDelivery delivery = locked.delivery();
         requireDownloadAvailable(delivery);
         if (delivery.getTokenHash() == null
                 || delivery.getTokenExpiresAt() == null
@@ -239,9 +195,9 @@ public class DigitalDeliveryService {
             delivery.setStatus(DigitalDeliveryStatus.USED);
         }
         invalidateToken(delivery);
-        audit(
+        workflow.audit(
                 delivery,
-                user(email),
+                locked.actor(),
                 "DIGITAL_DOWNLOAD_ATTEMPT",
                 "AVAILABLE",
                 delivery.getStatus().name(),
@@ -253,9 +209,9 @@ public class DigitalDeliveryService {
 
     @Transactional
     public void reopen(String email, Long id, String reason) {
-        if (reason == null || reason.isBlank() || reason.length() > 500)
-            throw new InvalidRequestException("Debe indicar un motivo de hasta 500 caracteres");
-        DigitalDelivery delivery = lockDelivery(email, id, true);
+        String motive = workflow.requireReason(reason);
+        var locked = workflow.lockForStaff(email, id);
+        DigitalDelivery delivery = locked.delivery();
         if (delivery.getStatus() == DigitalDeliveryStatus.REVOKED
                 || (remaining(delivery) > 0 && !expired(delivery)))
             throw new BusinessConflictException(
@@ -265,74 +221,17 @@ public class DigitalDeliveryService {
         delivery.setAccessDeadline(LocalDateTime.now().plusDays(7));
         delivery.setStatus(DigitalDeliveryStatus.AVAILABLE);
         invalidateToken(delivery);
-        audit(delivery, user(email), "DIGITAL_DOWNLOAD_REOPEN", previous, "AVAILABLE", reason.trim());
+        workflow.audit(delivery, locked.actor(), "DIGITAL_DOWNLOAD_REOPEN", previous, "AVAILABLE", motive);
     }
 
     @Transactional
     public void restoreFailedDownload(Long id) {
-        DigitalDelivery delivery = deliveries.getById(id).orElseThrow(ResourceNotFoundException::new);
-        workflow.lockOrder(delivery.getOrderItem().getOrder().getIdOrder());
-        delivery = deliveries.lockById(id).orElseThrow(ResourceNotFoundException::new);
+        DigitalDelivery delivery = workflow.lockForRecovery(id);
         if (delivery.getAttemptCount() == 0) return;
         delivery.setAttemptCount(delivery.getAttemptCount() - 1);
         if (delivery.getStatus() == DigitalDeliveryStatus.USED) {
             delivery.setStatus(DigitalDeliveryStatus.AVAILABLE);
         }
-    }
-
-    @Transactional
-    public void completeDownload(String email, Long id) {
-        DigitalDelivery found = deliveries.getById(id).orElseThrow(ResourceNotFoundException::new);
-        Order order = workflow.lockOrder(found.getOrderItem().getOrder().getIdOrder());
-        DigitalDelivery delivery = deliveries.lockById(id).orElseThrow(ResourceNotFoundException::new);
-        UserModel buyer = user(email);
-        if (order.getUserOrder() == null
-                || !Objects.equals(order.getUserOrder().getId(), buyer.getId())) {
-            throw new ResourceNotFoundException();
-        }
-        registerCompletion(order, delivery, buyer);
-    }
-
-    @Transactional
-    public void confirmDelivery(String email, Long id, String reason) {
-        if (reason == null || reason.isBlank() || reason.length() > 500)
-            throw new InvalidRequestException("Debe indicar un motivo de hasta 500 caracteres");
-        DigitalDelivery delivery = lockDelivery(email, id, true);
-        if (delivery.getStatus() == DigitalDeliveryStatus.REVOKED || delivery.getAttemptedAt() == null)
-            throw new BusinessConflictException("La entrega requiere un intento previo y acceso vigente");
-        if (delivery.getFirstDownloadedAt() != null) return;
-        UserModel actor = user(email);
-        audit(delivery, actor, "DIGITAL_DELIVERY_CONFIRMED", "UNCONFIRMED", "CONFIRMED", reason.trim());
-        registerCompletion(delivery.getOrderItem().getOrder(), delivery, actor);
-    }
-
-    private void registerCompletion(Order order, DigitalDelivery delivery, UserModel actor) {
-        if (delivery.getFirstDownloadedAt() == null) {
-            delivery.setFirstDownloadedAt(LocalDateTime.now());
-        }
-        if (order.getDeliveryMethod() != DeliveryMethod.DIGITAL_DOWNLOAD
-                || !Set.of(OrderStatus.PENDING, OrderStatus.CONFIRMED).contains(order.getOrderStatus())
-                || !Set.of(PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED)
-                        .contains(order.getPaymentStatus())) return;
-
-        Set<Long> downloadedItems = new HashSet<>();
-        for (DigitalDelivery entry : deliveries.getByOrderId(order.getIdOrder())) {
-            if (entry.getStatus() != DigitalDeliveryStatus.REVOKED
-                    && entry.getFirstDownloadedAt() != null) {
-                downloadedItems.add(entry.getOrderItem().getIdOrderItem());
-            }
-        }
-        var items = order.getItemsOrder().stream()
-                .filter(item -> item.getFulfillmentQuantity() > 0)
-                .toList();
-        if (items.isEmpty() || items.stream().anyMatch(item ->
-                !(item.getProductOrderItem() instanceof ProductDigital)
-                        || !downloadedItems.contains(item.getIdOrderItem()))) return;
-
-        String previous = order.getOrderStatus().name();
-        order.setOrderStatus(OrderStatus.DELIVERED);
-        audit(delivery, actor, "DIGITAL_ORDER_DELIVERED", previous, "DELIVERED",
-                "Se registro la entrega de cada producto digital del pedido");
     }
 
     private int limit(DigitalDelivery delivery) {
@@ -378,24 +277,6 @@ public class DigitalDeliveryService {
     private void invalidateToken(DigitalDelivery delivery) {
         delivery.setTokenHash(null);
         delivery.setTokenExpiresAt(null);
-    }
-
-    private void audit(
-            DigitalDelivery delivery,
-            UserModel actor,
-            String action,
-            String before,
-            String after,
-            String reason) {
-        OrderChangeAudit audit = new OrderChangeAudit();
-        audit.setOrderId(delivery.getOrderItem().getOrder().getIdOrder());
-        audit.setActorUserId(actor.getId());
-        audit.setAction(action);
-        audit.setPreviousValue(delivery.getId() + ":" + before);
-        audit.setNewValue(delivery.getId() + ":" + after);
-        audit.setReason(reason);
-        audit.setCreatedAt(LocalDateTime.now());
-        workflow.saveAudit(audit);
     }
 
     private String hash(String token) {

@@ -18,11 +18,12 @@ class ChargebackServiceTests {
     @Test
     void ordinaryOrdersPerformNoExtraProviderRequests() {
         var persistence = mock(ChargebackPersistence.class);
-        var client = mock(MercadoPagoClient.class);
+        var gateway = mock(ChargebackGateway.class);
+        var reader = mock(PaymentOrderReader.class);
         var confirmations = mock(PaymentConfirmationService.class);
-        var service = new ChargebackService(persistence, client, confirmations);
+        var service = new ChargebackService(persistence, gateway, reader, confirmations);
         assertNull(service.synchronizeOrderCases("ORDTST123"));
-        verifyNoInteractions(client, confirmations);
+        verifyNoInteractions(gateway, reader, confirmations);
     }
 
     @Test
@@ -30,13 +31,14 @@ class ChargebackServiceTests {
         var persistence = mock(ChargebackPersistence.class);
         when(persistence.getSyncDetails("client@example.com", 1L))
                 .thenThrow(new ForbiddenOperationException());
-        var client = mock(MercadoPagoClient.class);
+        var gateway = mock(ChargebackGateway.class);
+        var reader = mock(PaymentOrderReader.class);
         var confirmations = mock(PaymentConfirmationService.class);
-        var service = new ChargebackService(persistence, client, confirmations);
+        var service = new ChargebackService(persistence, gateway, reader, confirmations);
         assertThrows(
                 ForbiddenOperationException.class,
                 () -> service.synchronize("client@example.com", 1L));
-        verifyNoInteractions(client, confirmations);
+        verifyNoInteractions(gateway, reader, confirmations);
     }
 
     @Test
@@ -46,13 +48,14 @@ class ChargebackServiceTests {
         when(persistence.getSyncDetails("admin@example.com", 1L)).thenReturn(details);
         var response = new ChargebackResponseDTO();
         when(persistence.get("admin@example.com", 1L)).thenReturn(response);
-        var client = mock(MercadoPagoClient.class);
+        var gateway = mock(ChargebackGateway.class);
+        var reader = mock(PaymentOrderReader.class);
         var remote =
-                new MercadoPagoClient.VerifiedOrder(
+                new PaymentOrderReader.VerifiedOrder(
                         "ORDTST123", "ref", "99", "ARS", BigDecimal.TEN, false, List.of());
-        when(client.getOrder("ORDTST123")).thenReturn(remote);
+        when(reader.getOrder("ORDTST123")).thenReturn(remote);
         var result =
-                new MercadoPagoClient.VerifiedChargeback(
+                new ChargebackGateway.VerifiedChargeback(
                         "9988",
                         Set.of("123456"),
                         "ARS",
@@ -63,18 +66,18 @@ class ChargebackServiceTests {
                         "unauthorized",
                         Instant.now(),
                         null);
-        when(client.getChargeback("9988")).thenReturn(result);
+        when(gateway.getChargeback("9988")).thenReturn(result);
         var confirmations = mock(PaymentConfirmationService.class);
         when(confirmations.applyOrder(remote)).thenReturn(List.of());
-        var service = new ChargebackService(persistence, client, confirmations);
+        var service = new ChargebackService(persistence, gateway, reader, confirmations);
         assertSame(response, service.synchronize("admin@example.com", 1L));
-        var sequence = inOrder(persistence, client, confirmations);
+        var sequence = inOrder(persistence, reader, gateway, confirmations);
         sequence.verify(persistence).getSyncDetails("admin@example.com", 1L);
-        sequence.verify(client).getOrder("ORDTST123");
+        sequence.verify(reader).getOrder("ORDTST123");
         sequence.verify(confirmations).applyOrder(remote);
-        sequence.verify(client).getChargeback("9988");
+        sequence.verify(gateway).getChargeback("9988");
         sequence.verify(persistence).applyVerified(1L, result);
-        sequence.verify(client).getOrder("ORDTST123");
+        sequence.verify(reader).getOrder("ORDTST123");
         sequence.verify(confirmations).applyOrder(remote);
         sequence.verify(persistence).get("admin@example.com", 1L);
     }

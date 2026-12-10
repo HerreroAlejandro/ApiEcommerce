@@ -36,4 +36,14 @@ public class ProductPhysical extends Product {
     }
 
     public ProductPhysical() {}
+
+    @Override
+    public boolean requiresShipping() {
+        return true;
+    }
+
+    @Override
+    public boolean hasStockFor(long quantity) {
+        return stockProduct != null && stockProduct >= quantity;
+    }
 }

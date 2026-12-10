@@ -13,15 +13,18 @@ import java.util.List;
 @Service
 public class ChargebackService {
     private final ChargebackPersistence persistence;
-    private final MercadoPagoClient client;
+    private final ChargebackGateway gateway;
+    private final PaymentOrderReader paymentOrders;
     private final PaymentConfirmationService confirmations;
 
     public ChargebackService(
             ChargebackPersistence persistence,
-            MercadoPagoClient client,
+            ChargebackGateway gateway,
+            PaymentOrderReader paymentOrders,
             PaymentConfirmationService confirmations) {
         this.persistence = persistence;
-        this.client = client;
+        this.gateway = gateway;
+        this.paymentOrders = paymentOrders;
         this.confirmations = confirmations;
     }
 
@@ -29,7 +32,7 @@ public class ChargebackService {
     public ChargebackResponseDTO synchronize(String email, Long id) {
         var details = persistence.getSyncDetails(email, id);
         requireOrder(details.providerOrderId());
-        persistence.applyVerified(id, client.getChargeback(details.providerCaseId()));
+        persistence.applyVerified(id, gateway.getChargeback(details.providerCaseId()));
         requireOrder(details.providerOrderId());
         return persistence.get(email, id);
     }
@@ -39,12 +42,12 @@ public class ChargebackService {
         var records = persistence.getOrderCases(providerOrderId);
         if (records.isEmpty()) return null;
         for (var record : records)
-            persistence.applyVerified(record.id(), client.getChargeback(record.providerCaseId()));
+            persistence.applyVerified(record.id(), gateway.getChargeback(record.providerCaseId()));
         return requireOrder(providerOrderId);
     }
 
     private List<PaymentResponseDTO> requireOrder(String id) {
-        List<PaymentResponseDTO> result = confirmations.applyOrder(client.getOrder(id));
+        List<PaymentResponseDTO> result = confirmations.applyOrder(paymentOrders.getOrder(id));
         if (result == null)
             throw new ResourceNotFoundException(
                     "El contracargo no pertenece a una compra de esta API");

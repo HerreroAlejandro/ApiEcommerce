@@ -20,7 +20,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 // comprueba la firma de los avisos.
 @Component
-public class MercadoPagoWebhookVerifier {
+public class MercadoPagoWebhookVerifier implements PaymentWebhookVerifier {
 
     private static final Logger log = LoggerFactory.getLogger(MercadoPagoWebhookVerifier.class);
 
@@ -30,6 +30,7 @@ public class MercadoPagoWebhookVerifier {
         this.properties = properties;
     }
 
+    @Override
     public void verify(String dataId, String requestId, String signature) {
         properties.requireEnabled();
         if (properties.getWebhookSecret().isBlank()) throw invalid("FIRMA_NO_CONFIGURADA");

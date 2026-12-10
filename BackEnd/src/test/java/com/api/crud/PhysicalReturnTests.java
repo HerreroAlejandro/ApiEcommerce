@@ -10,7 +10,9 @@ import com.api.crud.models.entity.*;
 import com.api.crud.models.entity.Order;
 import com.api.crud.models.enums.*;
 import com.api.crud.repositories.*;
+import com.api.crud.services.InventoryService;
 import com.api.crud.services.PhysicalReturnService;
+import com.api.crud.services.ReplacementShipmentService;
 
 import jakarta.validation.Validation;
 import jakarta.validation.ValidatorFactory;
@@ -26,7 +28,10 @@ class PhysicalReturnTests {
     private static final ValidatorFactory VALIDATORS = Validation.buildDefaultValidatorFactory();
     private PhysicalReturnDao returns;
     private OrderWorkflowDao workflow;
+    private ProductLockDao productLocks;
     private PhysicalReturnService service;
+    private ReplacementShipmentService replacementService;
+    private ReplacementShipmentDao replacements;
     private UserModel actor;
     private Order order;
     private ProductPhysical product;
@@ -41,6 +46,8 @@ class PhysicalReturnTests {
     void setUp() {
         returns = mock(PhysicalReturnDao.class);
         workflow = mock(OrderWorkflowDao.class);
+        productLocks = mock(ProductLockDao.class);
+        replacements = mock(ReplacementShipmentDao.class);
         UserDao users = mock(UserDao.class);
         actor = new UserModel();
         actor.setId(7L);
@@ -58,7 +65,7 @@ class PhysicalReturnTests {
         item.setIdOrderItem(20L);
         order.setItemsOrder(List.of(item));
         when(workflow.lockOrder(10L)).thenReturn(order);
-        when(workflow.lockProduct(4L)).thenReturn(product);
+        when(productLocks.lockProduct(4L)).thenReturn(product);
         when(returns.getByOrderId(10L)).thenAnswer(call -> Optional.ofNullable(saved));
         doAnswer(
                         call -> {
@@ -74,7 +81,43 @@ class PhysicalReturnTests {
                         workflow,
                         users,
                         new ModelMapperConfig().modelMapper(),
-                        VALIDATORS.getValidator());
+                        VALIDATORS.getValidator(),
+                        new InventoryService(productLocks),
+                        replacements);
+        replacementService = new ReplacementShipmentService(replacements, returns, mock(OrderDao.class),
+                workflow, users, new InventoryService(productLocks));
+    }
+
+    @Test
+    void replacementReservesOnceAndBlocksRefundOfTheSameUnitUntilCanceled() {
+        order.setDeliveryMethod(DeliveryMethod.SHIPPING);
+        order.setShippingAddress(new OrderShippingAddress());
+        service.request("admin@example.com", 10L, "Producto roto");
+        service.receive("admin@example.com", 10L, receipt(1, 0));
+        List<ReplacementShipment> savedShipments = new ArrayList<>();
+        when(replacements.findByOrderId(10L)).thenReturn(savedShipments);
+        when(replacements.save(any(ReplacementShipment.class))).thenAnswer(call -> {
+            ReplacementShipment shipment = call.getArgument(0);
+            shipment.setId(1L);
+            savedShipments.add(shipment);
+            return shipment;
+        });
+        var request = new ReplacementShipmentRequest(UUID.randomUUID(), 20L, 1,
+                "Correo", "123", null, "Producto roto");
+        replacementService.create("admin@example.com", 10L, request);
+        replacementService.create("admin@example.com", 10L, request);
+        assertEquals(2, product.getStockProduct());
+        assertEquals(1, savedShipments.size());
+        assertThrows(BusinessConflictException.class,
+                () -> service.requireItemRefundReady(order, order.getItemsOrder().get(0), 1));
+
+        when(replacements.findById(1L)).thenReturn(Optional.of(savedShipments.get(0)));
+        replacementService.changeStatus("admin@example.com", 10L, 1L, ReplacementShipmentStatus.CANCELED);
+        replacementService.changeStatus("admin@example.com", 10L, 1L, ReplacementShipmentStatus.CANCELED);
+        assertEquals(3, product.getStockProduct());
+        assertDoesNotThrow(() -> service.requireItemRefundReady(order, order.getItemsOrder().get(0), 1));
+        assertEquals(OrderStatus.DELIVERED, order.getOrderStatus());
+        assertEquals(PaymentStatus.PAID, order.getPaymentStatus());
     }
 
     private PhysicalReturnReceiveRequestDTO receipt(int received, int restocked) {
@@ -141,7 +184,7 @@ class PhysicalReturnTests {
                 () -> service.receive("admin@example.com", 10L, duplicate));
         assertEquals(3, product.getStockProduct());
         assertEquals(PhysicalReturnStatus.REQUESTED, saved.getStatus());
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
     }
 
     @Test
@@ -175,7 +218,7 @@ class PhysicalReturnTests {
                 BusinessConflictException.class,
                 () -> service.receive("admin@example.com", 10L, receipt(2, 1)));
         assertEquals(3, product.getStockProduct());
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
         verify(workflow, times(2)).saveAudit(any());
     }
 

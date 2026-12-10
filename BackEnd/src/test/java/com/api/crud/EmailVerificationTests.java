@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.api.crud.DTO.*;
+import com.api.crud.config.JWTUtil;
 import com.api.crud.config.ModelMapperConfig;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
@@ -17,7 +18,6 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.event.TransactionalEventListenerFactory;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
@@ -132,7 +132,6 @@ class EmailVerificationTests {
 
     @Test
     void registrationPersistsPendingAccountWithEncodedPasswordAndPreparesVerification() {
-        UserService registration = new UserService();
         RoleDao roles = mock(RoleDao.class);
         Role role = new Role();
         role.setNameRole("CLIENT");
@@ -141,12 +140,9 @@ class EmailVerificationTests {
         when(encoder.encode("Password123")).thenReturn("encoded-password");
         when(users.getUserByEmail("new@example.com")).thenReturn(Optional.empty());
         EmailVerificationService verification = mock(EmailVerificationService.class);
-        ReflectionTestUtils.setField(registration, "userDao", users);
-        ReflectionTestUtils.setField(registration, "roleDao", roles);
-        ReflectionTestUtils.setField(registration, "passwordEncoder", encoder);
-        ReflectionTestUtils.setField(
-                registration, "modelMapper", new ModelMapperConfig().modelMapper());
-        ReflectionTestUtils.setField(registration, "emailVerificationService", verification);
+        var registration = new UserAuthenticationService(
+                users, roles, mock(JWTUtil.class),
+                new ModelMapperConfig().modelMapper(), encoder, verification);
         UserRegisterDTO request = new UserRegisterDTO();
         request.setEmail("new@example.com");
         request.setPassword("Password123");
@@ -176,10 +172,10 @@ class EmailVerificationTests {
 
     @Test
     void pendingAccountCannotLoginAndAdministrativeUnblockDoesNotVerifyEmail() {
-        UserService login = new UserService();
         PasswordEncoder encoder = mock(PasswordEncoder.class);
-        ReflectionTestUtils.setField(login, "userDao", users);
-        ReflectionTestUtils.setField(login, "passwordEncoder", encoder);
+        var login = new UserAuthenticationService(
+                users, mock(RoleDao.class), mock(JWTUtil.class),
+                new ModelMapperConfig().modelMapper(), encoder, mock(EmailVerificationService.class));
         when(encoder.matches(anyString(), any())).thenReturn(true);
         LoginRequestDTO request = new LoginRequestDTO();
         request.setEmail(user.getEmail());

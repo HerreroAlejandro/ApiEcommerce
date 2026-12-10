@@ -7,21 +7,27 @@ import com.api.crud.DTO.*;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.ProductDigital;
 import com.api.crud.models.entity.ProductPhysical;
+import com.api.crud.repositories.ProductLockDao;
+import com.api.crud.repositories.ProductCategoryDao;
 import com.api.crud.repositories.ProductDao;
-import com.api.crud.services.ProductService;
+import com.api.crud.services.AdminProductService;
+import com.api.crud.services.InventoryService;
+import com.api.crud.services.ProductCatalogService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.modelmapper.ModelMapper;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.util.Optional;
 
 class ProductValidationRulesTests {
 
-    private ProductService service;
+    private AdminProductService service;
+
+    private ProductCatalogService catalog;
 
     private ProductDao products;
 
@@ -30,8 +36,10 @@ class ProductValidationRulesTests {
     @BeforeEach
     void setUp() {
         products = mock(ProductDao.class);
-        service = new ProductService();
-        ReflectionTestUtils.setField(service, "productDao", products);
+        ModelMapper mapper = mock(ModelMapper.class);
+        service = new AdminProductService(products, mock(ProductCategoryDao.class), mapper,
+                new InventoryService(mock(ProductLockDao.class)));
+        catalog = new ProductCatalogService(products, mapper);
         product = new ProductPhysical();
         product.setPriceProduct(new BigDecimal("1.99"));
         product.setStockProduct(5);
@@ -116,7 +124,7 @@ class ProductValidationRulesTests {
         assertThrows(
                 InvalidRequestException.class,
                 () ->
-                        service.showProducts(
+                        catalog.showProducts(
                                 null,
                                 null,
                                 null,

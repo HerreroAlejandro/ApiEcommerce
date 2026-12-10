@@ -1,6 +1,7 @@
 package com.api.crud.config;
 
 import com.api.crud.exceptions.ExternalServiceException;
+import com.api.crud.services.OnlinePaymentSettings;
 
 import jakarta.annotation.PostConstruct;
 
@@ -15,7 +16,7 @@ import java.util.Currency;
 
 @Component
 @ConfigurationProperties(prefix = "payments.mercadopago")
-public class MercadoPagoProperties {
+public class MercadoPagoProperties implements OnlinePaymentSettings {
 
     @Getter
     @Setter
@@ -82,6 +83,7 @@ public class MercadoPagoProperties {
         }
     }
 
+    @Override
     public void requireEnabled() {
         if (!enabled)
             throw new ExternalServiceException("El pago online todavia no esta configurado");

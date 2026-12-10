@@ -2,6 +2,7 @@ package com.api.crud.controllers;
 
 import com.api.crud.DTO.*;
 import com.api.crud.models.enums.*;
+import com.api.crud.services.OrderQueryService;
 import com.api.crud.services.OrderService;
 
 import jakarta.validation.Valid;
@@ -20,9 +21,11 @@ import java.net.URI;
 public class OrderController {
 
     private final OrderService orderService;
+    private final OrderQueryService queries;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, OrderQueryService queries) {
         this.orderService = orderService;
+        this.queries = queries;
     }
 
     @PostMapping("/createOrder")
@@ -45,14 +48,14 @@ public class OrderController {
             @RequestParam(required = false) PaymentStatus paymentStatus,
             @PageableDefault(size = 10) Pageable pageable) {
         return ResponseEntity.ok(
-                orderService.getMyOrders(
+                queries.getMyOrders(
                         authentication.getName(), status, paymentStatus, pageable));
     }
 
     @GetMapping("/{orderId}")
     public ResponseEntity<OrderDetailDTO> getOrderById(
             Authentication authentication, @PathVariable @Positive Long orderId) {
-        return ResponseEntity.ok(orderService.getMyOrder(authentication.getName(), orderId));
+        return ResponseEntity.ok(queries.getMyOrder(authentication.getName(), orderId));
     }
 
     @PatchMapping("/{orderId}/cancel")

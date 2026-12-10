@@ -3,6 +3,8 @@ package com.api.crud.controllers;
 import com.api.crud.DTO.*;
 import com.api.crud.models.enums.*;
 import com.api.crud.services.AdministrativeHistoryService;
+import com.api.crud.services.OrderFulfillmentService;
+import com.api.crud.services.OrderQueryService;
 import com.api.crud.services.OrderService;
 
 import jakarta.validation.Valid;
@@ -23,11 +25,18 @@ import java.time.LocalDateTime;
 public class AdminOrderController {
 
     private final OrderService orderService;
+    private final OrderFulfillmentService fulfillment;
+    private final OrderQueryService queries;
     private final AdministrativeHistoryService historyService;
 
     public AdminOrderController(
-            OrderService orderService, AdministrativeHistoryService historyService) {
+            OrderService orderService,
+            OrderFulfillmentService fulfillment,
+            OrderQueryService queries,
+            AdministrativeHistoryService historyService) {
         this.orderService = orderService;
+        this.fulfillment = fulfillment;
+        this.queries = queries;
         this.historyService = historyService;
     }
 
@@ -49,7 +58,7 @@ public class AdminOrderController {
             Authentication authentication,
             @PathVariable @Positive Long orderId,
             @Valid @RequestBody ShipmentTrackingUpdateRequestDTO request) {
-        orderService.updateShipment(authentication.getName(), orderId, request);
+        fulfillment.updateShipment(authentication.getName(), orderId, request);
         return ResponseEntity.noContent().build();
     }
 
@@ -64,7 +73,7 @@ public class AdminOrderController {
                     LocalDateTime end,
             @PageableDefault(size = 10) Pageable pageable) {
         return ResponseEntity.ok(
-                orderService.getAdminOrders(email, status, paymentStatus, start, end, pageable));
+                queries.getAdminOrders(email, status, paymentStatus, start, end, pageable));
     }
 
     @GetMapping("/action-queue")
@@ -72,12 +81,12 @@ public class AdminOrderController {
             Authentication authentication,
             @PageableDefault(size = 20) Pageable pageable) {
         return ResponseEntity.ok(
-                orderService.getOperationalOrderQueue(authentication.getName(), pageable));
+                queries.getOperationalOrderQueue(authentication.getName(), pageable));
     }
 
     @GetMapping("/{orderId}")
     public ResponseEntity<OrderAdminDetailDTO> getOrderById(@PathVariable @Positive Long orderId) {
-        return ResponseEntity.ok(orderService.getAdminOrder(orderId));
+        return ResponseEntity.ok(queries.getAdminOrder(orderId));
     }
 
     @PatchMapping("/{orderId}/status")
@@ -85,7 +94,7 @@ public class AdminOrderController {
             Authentication authentication,
             @PathVariable @Positive Long orderId,
             @Valid @RequestBody OrderStatusUpdateRequestDTO dto) {
-        orderService.updateOrderStatus(
+        fulfillment.updateOrderStatus(
                 authentication.getName(), orderId, dto.getStatus(), dto.getReason());
         return ResponseEntity.noContent().build();
     }

@@ -37,6 +37,19 @@ test('login accepts the JWT as raw text even if the server labels it as JSON', a
   );
 });
 
+test('registration accepts a plain-text confirmation labelled as JSON', async () => {
+  const message = 'Cuenta pendiente de verificacion.';
+  const request = createHttpClient({
+    baseUrl: '',
+    fetcher: async () =>
+      new Response(message, { status: 201, headers: { 'Content-Type': 'application/json' } }),
+  });
+  assert.equal(
+    await request('/users/register', { method: 'POST', auth: false, responseType: 'text' }),
+    message,
+  );
+});
+
 test('validation errors preserve HTTP code and field messages without retrying mutations', async () => {
   let calls = 0;
   const request = createHttpClient({
@@ -53,7 +66,7 @@ test('validation errors preserve HTTP code and field messages without retrying m
       );
     },
   });
-  await assert.rejects(request('/users/register', { method: 'POST', body: {} }), (error) => {
+  await assert.rejects(request('/users/register', { method: 'POST', body: {}, auth: false, responseType: 'text' }), (error) => {
     assert.ok(error instanceof ApiError);
     assert.equal(error.status, 400);
     assert.equal(error.errors.email, 'Correo inválido');

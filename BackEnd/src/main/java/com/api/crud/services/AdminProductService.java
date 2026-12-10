@@ -13,12 +13,11 @@ import com.api.crud.validation.InputRules;
 import org.modelmapper.ModelMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -29,18 +28,25 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
-public class ProductService {
+public class AdminProductService {
 
-    private static final Logger logger = LoggerFactory.getLogger(ProductService.class);
+    private static final Logger logger = LoggerFactory.getLogger(AdminProductService.class);
 
-    @Autowired
-    private ProductDao productDao;
+    private final ProductDao productDao;
+    private final ProductCategoryDao productCategoryDao;
+    private final ModelMapper modelMapper;
+    private final InventoryService inventory;
 
-    @Autowired
-    private ProductCategoryDao productCategoryDao;
-
-    @Autowired
-    private ModelMapper modelMapper;
+    public AdminProductService(
+            ProductDao productDao,
+            ProductCategoryDao productCategoryDao,
+            ModelMapper modelMapper,
+            InventoryService inventory) {
+        this.productDao = productDao;
+        this.productCategoryDao = productCategoryDao;
+        this.modelMapper = modelMapper;
+        this.inventory = inventory;
+    }
 
     public void saveProduct(ProductSaveDTO productSaveDTO) {
         String categoryName = resolveActiveCategory(productSaveDTO.getCategory(), null);
@@ -70,38 +76,6 @@ public class ProductService {
         product.setCategory(categoryName);
         product.setActive(true);
         productDao.saveProduct(product);
-    }
-
-    public Page<ProductCatalogDTO> showProducts(
-            String name,
-            String category,
-            ProductType type,
-            BigDecimal minPrice,
-            BigDecimal maxPrice,
-            Boolean inStock,
-            Pageable pageable) {
-        logger.info(
-                "Starting to process showProducts in service - name: {}, category: {}, type: {}, minPrice: {}, maxPrice: {}, inStock: {}, page: {}, size: {}",
-                name,
-                category,
-                type,
-                minPrice,
-                maxPrice,
-                inStock,
-                pageable.getPageNumber(),
-                pageable.getPageSize());
-        InputRules.priceRange(minPrice, maxPrice);
-        InputRules.page(pageable);
-        List<Product> products =
-                productDao.showProducts(
-                        name, category, type, minPrice, maxPrice, inStock, pageable);
-        long totalProducts =
-                productDao.countProducts(name, category, type, minPrice, maxPrice, inStock);
-        List<ProductCatalogDTO> catalogProducts =
-                products.stream()
-                        .map(product -> modelMapper.map(product, ProductCatalogDTO.class))
-                        .collect(Collectors.toList());
-        return new PageImpl<>(catalogProducts, pageable, totalProducts);
     }
 
     public Page<ProductAdminCatalogDTO> adminShowProducts(
@@ -137,13 +111,6 @@ public class ProductService {
                         .map(product -> modelMapper.map(product, ProductAdminCatalogDTO.class))
                         .collect(Collectors.toList());
         return new PageImpl<>(adminProducts, pageable, totalProducts);
-    }
-
-    public Optional<ProductDetailDTO> getProductDetailById(Long idProduct) {
-        return productDao
-                .getProductById(idProduct)
-                .filter(Product::isActive)
-                .map(product -> modelMapper.map(product, ProductDetailDTO.class));
     }
 
     public Optional<ProductAdminDetailDTO> getProductAdminDetailById(Long idProduct) {
@@ -184,11 +151,7 @@ public class ProductService {
         if (product.isEmpty()) {
             return false;
         }
-        if (!(product.get() instanceof ProductPhysical)) {
-            throw new BusinessConflictException("Los productos digitales no manejan stock");
-        }
-        ProductPhysical physicalProduct = (ProductPhysical) product.get();
-        physicalProduct.setStockProduct(stockDTO.getNewStockProduct());
+        inventory.setStock(product.get(), stockDTO.getNewStockProduct());
         return true;
     }
 
@@ -230,26 +193,12 @@ public class ProductService {
                 "Adjusting stock for product ID {} by {} units",
                 idProduct,
                 adjustmentDTO.getAdjustment());
-        boolean updated = false;
-        Optional<Product> productOpt = productDao.getProductById(idProduct);
-        if (productOpt.isPresent()) {
-            Product product = productOpt.get();
-            if (product instanceof ProductPhysical physicalProduct) {
-                int currentStock = physicalProduct.getStockProduct();
-                int adjustment = adjustmentDTO.getAdjustment();
-                long newStock = (long) currentStock + adjustment;
-                if (newStock < 0 || newStock > Integer.MAX_VALUE) {
-                    throw new InvalidRequestException("El ajuste produce un stock fuera de rango");
-                }
-                if (newStock >= 0) {
-                    physicalProduct.setStockProduct((int) newStock);
-                    updated = true;
-                }
-            } else {
-                throw new BusinessConflictException("Los productos digitales no manejan stock");
-            }
+        Optional<Product> product = productDao.getProductById(idProduct);
+        if (product.isEmpty()) {
+            return false;
         }
-        return updated;
+        inventory.adjustStock(product.get(), adjustmentDTO.getAdjustment());
+        return true;
     }
 
     @Transactional

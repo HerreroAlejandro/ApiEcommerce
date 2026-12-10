@@ -12,7 +12,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Abrí **http://localhost:5173**. El frontend usa **http://localhost:8080** como URL de la API. Para cambiarla, copiá `.env.example` a `.env.local` y configurá `VITE_API_URL`. Si cambiás el origen desde el que se sirve el frontend, agregalo a `CORS_ALLOWED_ORIGINS` en el backend. Las variables con prefijo `VITE_` son públicas en el navegador.
+Abrí **http://localhost:5173**. En desarrollo, Vite redirige las solicitudes de /api al backend en http://localhost:8080. Si necesitás conectar el frontend directamente a otra API, configurá `VITE_API_URL` y habilitá el origen correspondiente en `CORS_ALLOWED_ORIGINS`. Las variables con prefijo `VITE_` son públicas en el navegador.
 
 ## Tienda y cuenta
 

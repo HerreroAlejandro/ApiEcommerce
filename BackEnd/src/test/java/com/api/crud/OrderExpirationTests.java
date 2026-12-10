@@ -8,8 +8,9 @@ import com.api.crud.exceptions.BusinessConflictException;
 import com.api.crud.models.entity.*;
 import com.api.crud.models.enums.*;
 import com.api.crud.repositories.*;
-import com.api.crud.services.DigitalDeliveryService;
+import com.api.crud.services.InventoryService;
 import com.api.crud.services.OrderExpirationScheduler;
+import com.api.crud.services.OrderExpirationService;
 import com.api.crud.services.OrderService;
 import com.api.crud.services.OrderShippingService;
 
@@ -25,8 +26,10 @@ import java.util.Optional;
 class OrderExpirationTests {
 
     private OrderWorkflowDao workflow;
+    private ProductLockDao productLocks;
 
-    private OrderService service;
+    private OrderExpirationService service;
+    private OrderService orderCommands;
 
     private Order order;
 
@@ -35,19 +38,16 @@ class OrderExpirationTests {
     @BeforeEach
     void setUp() {
         workflow = mock(OrderWorkflowDao.class);
+        productLocks = mock(ProductLockDao.class);
+        var inventory = new InventoryService(productLocks);
+        service = new OrderExpirationService(workflow, inventory);
         UserDao users = mock(UserDao.class);
-        service =
-                new OrderService(
-                        mock(OrderDao.class),
-                        users,
-                        workflow,
-                        new ModelMapperConfig().modelMapper(),
-                        mock(DigitalDeliveryService.class),
-                        mock(OrderShippingService.class),
-                        mock(PaymentDao.class));
-        UserModel user = new UserModel();
-        user.setId(7L);
-        when(users.getUserByEmail("admin@example.com")).thenReturn(Optional.of(user));
+        var actor = new UserModel();
+        actor.setId(7L);
+        when(users.getUserByEmail("admin@example.com")).thenReturn(Optional.of(actor));
+        orderCommands = new OrderService(
+                mock(OrderDao.class), users, workflow, new ModelMapperConfig().modelMapper(),
+                mock(OrderShippingService.class), inventory);
         product = new ProductPhysical();
         product.setIdProduct(4L);
         product.setStockProduct(3);
@@ -60,7 +60,7 @@ class OrderExpirationTests {
         order.setStockDeducted(true);
         order.setItemsOrder(List.of(new OrderItem(order, product, 2, BigDecimal.TEN)));
         when(workflow.lockOrder(10L)).thenReturn(order);
-        when(workflow.lockProduct(4L)).thenReturn(product);
+        when(productLocks.lockProduct(4L)).thenReturn(product);
     }
 
     @Test
@@ -90,7 +90,7 @@ class OrderExpirationTests {
         assertFalse(service.expireOrder(10L));
         order.setOrderStatus(OrderStatus.CANCELED);
         assertFalse(service.expireOrder(10L));
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
         order.setOrderStatus(OrderStatus.PENDING);
         assertTrue(service.expireOrder(10L));
     }
@@ -102,7 +102,7 @@ class OrderExpirationTests {
         assertTrue(service.expireOrder(10L));
         assertEquals(order.getPurchaseDateOrder().plusMinutes(30), order.getExpiresAt());
         assertEquals(3, product.getStockProduct());
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
     }
 
     @Test
@@ -110,7 +110,7 @@ class OrderExpirationTests {
         assertThrows(
                 BusinessConflictException.class,
                 () ->
-                        service.updatePaymentStatus(
+                        orderCommands.updatePaymentStatus(
                                 "admin@example.com", 10L, PaymentStatus.PAID, "Pago recibido"));
         assertEquals(PaymentStatus.PENDING, order.getPaymentStatus());
         verify(workflow, never()).saveAudit(any());
@@ -130,13 +130,13 @@ class OrderExpirationTests {
         service.expireOrder(10L);
         assertThrows(
                 BusinessConflictException.class,
-                () -> service.cancelAdminOrder("admin@example.com", 10L, "Cancelacion"));
+                () -> orderCommands.cancelAdminOrder("admin@example.com", 10L, "Cancelacion"));
         assertEquals(5, product.getStockProduct());
     }
 
     @Test
     void schedulerContinuesPastFailedOrdersAndUsesKeysetPagination() {
-        OrderService orders = mock(OrderService.class);
+        OrderExpirationService orders = mock(OrderExpirationService.class);
         when(orders.getExpiredOrderIds(any(), eq(0L))).thenReturn(List.of(10L, 11L));
         when(orders.getExpiredOrderIds(any(), eq(11L))).thenReturn(List.of(12L));
         when(orders.getExpiredOrderIds(any(), eq(12L))).thenReturn(List.of());

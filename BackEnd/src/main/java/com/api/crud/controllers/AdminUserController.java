@@ -10,7 +10,8 @@ import com.api.crud.DTO.UserRoleAuditResponseDTO;
 import com.api.crud.DTO.UserRoleUpdateRequestDTO;
 import com.api.crud.exceptions.ResourceNotFoundException;
 import com.api.crud.services.AccountStatusService;
-import com.api.crud.services.UserService;
+import com.api.crud.services.AdminUserService;
+import com.api.crud.services.UserPasswordService;
 import com.api.crud.services.UserRoleService;
 
 import jakarta.validation.Valid;
@@ -41,7 +42,10 @@ public class AdminUserController {
     private static final Logger logger = LoggerFactory.getLogger(AdminUserController.class);
 
     @Autowired
-    private UserService userService;
+    private AdminUserService userService;
+
+    @Autowired
+    private UserPasswordService passwordService;
 
     @Autowired
     private AccountStatusService accountStatusService;
@@ -147,7 +151,7 @@ public class AdminUserController {
     public ResponseEntity<String> resetPasswordByAdmin(
             @PathVariable @Positive Long id, @Valid @RequestBody PasswordResetDTO dto) {
         logger.info("Received request to reset password for user with ID: {}", id);
-        userService.resetPasswordByAdmin(id, dto);
+        passwordService.resetPasswordByAdmin(id, dto);
         logger.info("Password reset successfully for user with ID: {}", id);
         return ResponseEntity.ok("Password reset successfully");
     }

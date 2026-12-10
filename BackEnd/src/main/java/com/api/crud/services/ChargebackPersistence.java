@@ -2,7 +2,6 @@ package com.api.crud.services;
 
 import com.api.crud.DTO.ChargebackListDTO;
 import com.api.crud.DTO.ChargebackResponseDTO;
-import com.api.crud.config.MercadoPagoProperties;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
 import com.api.crud.models.enums.*;
@@ -25,14 +24,14 @@ public class ChargebackPersistence {
     private final ChargebackDao cases;
     private final UserDao users;
     private final OrderWorkflowDao workflow;
-    private final MercadoPagoProperties properties;
+    private final OnlinePaymentSettings properties;
     private final ModelMapper mapper;
 
     public ChargebackPersistence(
             ChargebackDao cases,
             UserDao users,
             OrderWorkflowDao workflow,
-            MercadoPagoProperties properties,
+            OnlinePaymentSettings properties,
             ModelMapper mapper) {
         this.cases = cases;
         this.users = users;
@@ -86,7 +85,7 @@ public class ChargebackPersistence {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void applyVerified(Long id, MercadoPagoClient.VerifiedChargeback remote) {
+    public void applyVerified(Long id, ChargebackGateway.VerifiedChargeback remote) {
         properties.requireEnabled();
         ChargebackCase initial = getCase(id);
         workflow.lockOrder(initial.getPayment().getCheckout().getOrder().getIdOrder());

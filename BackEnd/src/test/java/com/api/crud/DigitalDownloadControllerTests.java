@@ -18,21 +18,23 @@ class DigitalDownloadControllerTests {
     @Test
     void failedCompletionIsRetriedWithoutClaimingOrStreamingAgain() throws Exception {
         var deliveries = mock(DigitalDeliveryService.class);
+        var completion = mock(DigitalDeliveryCompletionService.class);
         var files = mock(DigitalFileGateway.class);
-        var controller = new DigitalDeliveryController(deliveries, files);
+        var controller = new DigitalDeliveryController(
+                deliveries, files, new DigitalDownloadService(deliveries, completion));
         var grant = new DigitalDeliveryService.DownloadGrant(20L, "https://example.com/file.zip", 10L, 11L);
         var auth = new UsernamePasswordAuthenticationToken("buyer@example.com", null);
         var request = new MockHttpServletRequest("GET", "/digital-deliveries/20/download");
         var response = new MockHttpServletResponse();
         when(deliveries.claim("buyer@example.com", 20L, "token")).thenReturn(grant);
         doThrow(new TransientDataAccessResourceException("Base no disponible"))
-                .doNothing().when(deliveries).completeDownload("buyer@example.com", 20L);
+                .doNothing().when(completion).completeDownload("buyer@example.com", 20L);
 
         controller.download(auth, 20L, "token", request, response);
 
         verify(deliveries).claim("buyer@example.com", 20L, "token");
         verify(files).stream(grant, response);
-        verify(deliveries, times(2)).completeDownload("buyer@example.com", 20L);
+        verify(completion, times(2)).completeDownload("buyer@example.com", 20L);
         verify(deliveries, never()).restoreFailedDownload(anyLong());
     }
 
@@ -40,7 +42,8 @@ class DigitalDownloadControllerTests {
     void headAndRangeRequestsDoNotConsumeAnAttempt() {
         DigitalDeliveryService deliveries = mock(DigitalDeliveryService.class);
         DigitalFileGateway files = mock(DigitalFileGateway.class);
-        DigitalDeliveryController controller = new DigitalDeliveryController(deliveries, files);
+        DigitalDownloadService downloads = mock(DigitalDownloadService.class);
+        DigitalDeliveryController controller = new DigitalDeliveryController(deliveries, files, downloads);
         var auth = new UsernamePasswordAuthenticationToken("buyer@example.com", null);
         MockHttpServletRequest request =
                 new MockHttpServletRequest("HEAD", "/digital-deliveries/20/download");
@@ -56,7 +59,7 @@ class DigitalDownloadControllerTests {
                 () ->
                         controller.download(
                                 auth, 20L, "token", request, new MockHttpServletResponse()));
-        verifyNoInteractions(deliveries, files);
+        verifyNoInteractions(deliveries, files, downloads);
     }
 
     @Test

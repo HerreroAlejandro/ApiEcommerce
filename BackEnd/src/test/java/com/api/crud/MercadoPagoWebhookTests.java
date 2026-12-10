@@ -121,12 +121,13 @@ class MercadoPagoWebhookTests {
                         mock(PaymentCheckoutPersistence.class),
                         confirmations,
                         client,
+                        client,
                         new MercadoPagoWebhookVerifier(properties()),
                         mock(PaymentDao.class),
                         mock(OrderDao.class),
                         mock(UserDao.class),
                         new ModelMapper(),
-                        mock(ChargebackService.class));
+                        mock(ChargebackService.class), mock(LatePaymentService.class));
         assertThrows(
                 UnauthenticatedException.class,
                 () -> service.webhook("ORDTST123", "request-1", "invalid"));

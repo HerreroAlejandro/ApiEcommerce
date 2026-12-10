@@ -1,6 +1,5 @@
 package com.api.crud.repositories.impl;
 
-import com.api.crud.DTO.UserUpdateRequestDTO;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.UserModel;
 import com.api.crud.models.enums.AccountStatus;
@@ -75,21 +74,6 @@ public class UserDaoImp implements UserDao {
             response = Optional.empty();
         }
         return response;
-    }
-
-    @Override
-    public UserModel updateMyProfile(String email, UserUpdateRequestDTO dto) {
-        Optional<UserModel> optionalUser = getUserByEmail(email);
-        if (optionalUser.isPresent()) {
-            UserModel user = optionalUser.get();
-            if (dto.getFirstName() != null) user.setFirstName(dto.getFirstName());
-            if (dto.getLastName() != null) user.setLastName(dto.getLastName());
-            if (dto.getPhone() != null) user.setPhone(dto.getPhone());
-            entityManager.merge(user);
-            return user;
-        } else {
-            throw new ResourceNotFoundException("User with email " + email + " not found.");
-        }
     }
 
     @Override

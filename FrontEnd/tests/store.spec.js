@@ -46,10 +46,10 @@ async function backend(page, { authenticated = false, paid = false } = {}) {
   let cart = [];
   if (authenticated)
     await page.addInitScript((value) => sessionStorage.setItem('ecommerce.session', value), token);
-  await page.route('http://localhost:8080/**', async (route) => {
+  await page.route('**/api/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    const path = url.pathname;
+    const path = url.pathname.replace(/^\/api/, '');
     const headers = {
       'Access-Control-Allow-Origin': 'http://localhost:5173',
       'Access-Control-Allow-Headers': 'authorization,content-type,x-download-token',
@@ -217,8 +217,20 @@ test('payment return ignores success in the URL and displays the backend pending
   await expect(page.getByText('Pagado', { exact: true })).toHaveCount(0);
 });
 
+test('login resumes the payment return even when the order reference is unavailable', async ({ page }) => {
+  await backend(page);
+  await page.goto('/pago/resultado?result=success');
+  await expect(page).toHaveURL(/\/ingresar$/);
+  await page.getByLabel('Correo electrónico').fill('test@example.com');
+  await page.getByLabel('Contraseña', { exact: true }).fill('Password123');
+  await page.getByRole('button', { name: 'Ingresar', exact: true }).click();
+  await expect(page).toHaveURL(/\/pago\/resultado\?result=success$/);
+  await page.getByRole('link', { name: 'Consultar mis pedidos' }).click();
+  await expect(page).toHaveURL(/\/pedidos$/);
+});
+
 test('unavailable API has a useful error and mobile pages do not overflow', async ({ page }) => {
-  await page.route('http://localhost:8080/**', (route) => route.abort());
+  await page.route('**/api/**', (route) => route.abort());
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('No pudimos conectar');

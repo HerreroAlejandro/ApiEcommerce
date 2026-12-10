@@ -71,9 +71,11 @@ class CartServiceTests {
         filter.setActive(true);
         var pageable = PageRequest.of(1, 10);
         var expected = Page.<CartAdminListDTO>empty(pageable);
-        when(carts.getCarts(filter, pageable)).thenReturn(expected);
+        var criteria = new CartSearchCriteria(
+                new BigDecimal("50000.00"), new BigDecimal("100000.00"), true, 8L, 10);
+        when(carts.getCarts(criteria, pageable)).thenReturn(expected);
         assertSame(expected, service.getCarts(filter, pageable));
-        verify(carts).getCarts(filter, pageable);
+        verify(carts).getCarts(criteria, pageable);
     }
 
     @Test

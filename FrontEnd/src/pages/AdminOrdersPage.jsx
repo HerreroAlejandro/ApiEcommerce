@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../lib/api';
+import { ReplacementShipments } from '../components/ReplacementShipments';
 import { useAuth } from '../context/AuthContext';
-import { dateTime, money, orderLabels, paymentLabels } from '../lib/format';
+import { dateTime, digitalDeliveryLabel, money, orderLabels, paymentLabels } from '../lib/format';
 import { ErrorMessage, Field, Loading, PageTitle, Pagination, ResourceError } from '../components/ui';
 
 const deliveryLabels = { SHIPPING: 'Envío', STORE_PICKUP: 'Retiro en local', DIGITAL_DOWNLOAD: 'Descarga digital' };
@@ -95,7 +96,7 @@ export function AdminOrdersPage() {
                 <Link className="panel admin-attention-row" key={order.idOrder} to={`/admin/pedidos/${order.idOrder}`}>
                   <span className="admin-attention-action">{nextAction(order)}</span>
                   <span className="admin-attention-order"><strong>Pedido #{order.idOrder}</strong><small>{order.userEmail || `Usuario #${order.userId ?? '?'}`} | {dateTime(order.purchaseDateOrder)}</small></span>
-                  <span className="admin-order-statuses"><Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} /><Status value={order.paymentStatus} labels={paymentLabels} /></span>
+                  <span className="admin-order-statuses">{order.paymentStatus !== 'REFUNDED' && <Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} />}<Status value={order.paymentStatus} labels={paymentLabels} /></span>
                   <strong>{money(order.totalOrder)}</strong>
                   <span className="admin-order-open">Abrir</span>
                 </Link>
@@ -119,7 +120,7 @@ export function AdminOrdersPage() {
             <Link className="panel admin-order-row" key={order.idOrder} to={`/admin/pedidos/${order.idOrder}`}>
               <div className="admin-order-heading"><strong>Pedido #{order.idOrder}</strong><span>{dateTime(order.purchaseDateOrder)}</span></div>
               <div className="admin-order-customer"><span>{order.userEmail || `Usuario #${order.userId ?? '?'}`}</span><small>{channelLabels[order.salesChannel] || order.salesChannel} ? {deliveryLabels[order.deliveryMethod] || order.deliveryMethod}</small></div>
-              <div className="admin-order-statuses"><Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} /><Status value={order.paymentStatus} labels={paymentLabels} /></div>
+              <div className="admin-order-statuses">{order.paymentStatus !== 'REFUNDED' && <Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} />}<Status value={order.paymentStatus} labels={paymentLabels} /></div>
               <strong className="admin-order-total">{money(order.totalOrder)}</strong>
               <span className="admin-order-open">Ver detalle ?</span>
             </Link>
@@ -136,6 +137,7 @@ export function AdminOrderPage() {
   const { token } = useAuth();
   const [order, setOrder] = useState(null);
   const [physicalReturn, setPhysicalReturn] = useState(null);
+  const [digitalAccess, setDigitalAccess] = useState(null);
   const [history, setHistory] = useState(null);
   const [historyPage, setHistoryPage] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -152,6 +154,17 @@ export function AdminOrderPage() {
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (String(order?.idOrder) !== id || !order.itemsOrder?.some((item) => item.productType === 'DIGITAL')) return;
+    const controller = new AbortController();
+    api.adminDigitalDeliveries(id, controller.signal)
+      .then((deliveries) => setDigitalAccess({ order, deliveries }))
+      .catch((error) => {
+        if (!controller.signal.aborted) setDigitalAccess({ order, error });
+      });
+    return () => controller.abort();
+  }, [id, order]);
 
   useEffect(() => {
     let active = true;
@@ -212,7 +225,10 @@ export function AdminOrderPage() {
         await api.cancelAdminOrder(id, values.reason.trim());
         setMessage('Se canceló el pedido y el backend aplicó las reglas de inventario correspondientes.');
       } else {
-        await api.updateAdminOrderStatus(id, form.status, values.reason.trim());
+        const reason = form.status === 'SHIPPED'
+          ? 'Despacho registrado con el seguimiento cargado.'
+          : values.reason.trim();
+        await api.updateAdminOrderStatus(id, form.status, reason);
         setMessage(`El estado del pedido cambió a ${orderLabels[form.status] || form.status}.`);
       }
       setForm(null);
@@ -228,6 +244,11 @@ export function AdminOrderPage() {
 
   const paid = ['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus);
   const shipping = order.deliveryMethod === 'SHIPPING';
+  const digitalItems = order.itemsOrder?.filter((item) => item.productType === 'DIGITAL') ?? [];
+  const mixed = shipping && digitalItems.length > 0;
+  const physicalStatus = order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus;
+  const physicalLabel = order.shipmentReturned ? 'Devuelto' : orderLabels[order.orderStatus];
+  const access = digitalAccess?.order === order ? digitalAccess : null;
   const canCancel = ['PENDING', 'CONFIRMED'].includes(order.orderStatus) && ['PENDING', 'FAILED', 'REFUNDED'].includes(order.paymentStatus);
   let canCancelAsOperator = false;
   let canVerifyPayment = false;
@@ -260,7 +281,12 @@ export function AdminOrderPage() {
         <div className="stack">
           <section className="panel">
             <div className="admin-panel-heading"><div><span className="eyebrow">Estado</span><h2>Situación del pedido</h2></div></div>
-            <div className="admin-order-statuses"><Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} /><Status value={order.paymentStatus} labels={paymentLabels} /></div>
+            <div className="admin-order-statuses">
+              {(mixed || order.paymentStatus !== 'REFUNDED') && <Status value={physicalStatus} labels={mixed
+                ? { [physicalStatus]: `Envío físico · ${physicalLabel}` }
+                : { ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} />}
+              <Status value={order.paymentStatus} labels={paymentLabels} />
+            </div>
             <div className="admin-actions admin-order-controls">
               {canVerifyPayment && order.paymentVerificationAvailable && (
                 <button type="button" className="button button-outline button-small" disabled={busy} onClick={verifyPayment}>Verificar pago con Mercado Pago</button>
@@ -276,7 +302,23 @@ export function AdminOrderPage() {
 
           {form && <section className="panel admin-editor"><div className="admin-panel-heading"><h2>{form.title}</h2><button className="text-button" onClick={() => setForm(null)}>Cerrar</button></div>
             <form className="form-stack" onSubmit={submit}>
-              {form.kind === 'shipment' ? <div className="admin-form-grid"><Field label="Transportista" name="carrier" required maxLength={60} defaultValue={tracking?.carrier || ''} /><Field label="Número de seguimiento" name="trackingNumber" required maxLength={80} defaultValue={tracking?.trackingNumber || ''} /><Field label="URL de seguimiento (opcional)" name="trackingUrl" type="url" maxLength={200} defaultValue={tracking?.trackingUrl || ''} /><Field label="Motivo del cambio" name="reason" required minLength={3} maxLength={500} /></div> : <Field label="Motivo (quedará en el historial)" name="reason" required minLength={3} maxLength={500} />}
+              {form.kind === 'shipment' ? (
+                <div className="admin-form-grid">
+                  <Field label="Transportista" name="carrier" required maxLength={60} defaultValue={tracking?.carrier || ''} />
+                  <Field
+                    label="Número de seguimiento"
+                    name="trackingNumber"
+                    hint="Usá el código del transportista o una referencia interna si el envío es propio."
+                    required
+                    maxLength={80}
+                    defaultValue={tracking?.trackingNumber || ''}
+                  />
+                  <Field label="URL de seguimiento (opcional)" name="trackingUrl" type="url" maxLength={200} defaultValue={tracking?.trackingUrl || ''} />
+                  <Field label={tracking ? 'Motivo del cambio' : 'Nota del envío'} name="reason" required minLength={3} maxLength={500} />
+                </div>
+              ) : form.status !== 'SHIPPED' && (
+                <Field label="Motivo (quedará en el historial)" name="reason" required minLength={3} maxLength={500} />
+              )}
               <div className="admin-actions"><button className="button button-small" disabled={busy}>{busy ? 'Guardando…' : 'Confirmar'}</button><button type="button" className="button button-outline button-small" onClick={() => setForm(null)}>Cancelar</button></div>
             </form>
           </section>}
@@ -286,9 +328,28 @@ export function AdminOrderPage() {
         </div>
 
         <aside className="stack">
+          {digitalItems.length > 0 && <section className="panel stack">
+            <h2>Descargas digitales</h2>
+            {!access && <p className="muted">Consultando descargas…</p>}
+            <ErrorMessage error={access?.error} />
+            {access?.deliveries && <dl className="admin-order-data">
+              {digitalItems.map((item) => {
+                const delivery = access.deliveries.find((entry) => entry.orderItemId === item.idOrderItem);
+                return <div key={item.idOrderItem}>
+                  <dt>{item.productName}</dt>
+                  <dd>{digitalDeliveryLabel(delivery, order, item)}</dd>
+                </div>;
+              })}
+            </dl>}
+            <Link className="text-button" to={`/admin/descargas?pedido=${order.idOrder}`}>Gestionar descargas</Link>
+          </section>}
           <section className="panel"><h2>Cliente</h2><dl className="admin-order-data"><div><dt>Correo</dt><dd>{order.userEmail || 'Venta presencial'}</dd></div><div><dt>ID de usuario</dt><dd>{order.userId ?? 'Sin cuenta asociada'}</dd></div></dl></section>
           <section className="panel"><h2>Totales</h2><dl className="admin-order-data"><div><dt>Productos</dt><dd>{money(order.itemsSubtotal)}</dd></div><div><dt>Envío</dt><dd>{money(order.shippingCost)}</dd></div><div className="admin-order-grand-total"><dt>Total</dt><dd>{money(order.totalOrder)}</dd></div></dl></section>
           {order.shippingAddress && <section className="panel"><h2>Dirección guardada</h2><address className="admin-address">{order.shippingAddress.recipientName}<br />{order.shippingAddress.street} {order.shippingAddress.streetNumber}{order.shippingAddress.apartment ? `, ${order.shippingAddress.apartment}` : ''}<br />{order.shippingAddress.city}, {order.shippingAddress.region} {order.shippingAddress.postalCode}<br />{order.shippingAddress.countryCode}<br />{order.shippingAddress.phone}</address></section>}
+          {shipping && ['SHIPPED', 'DELIVERED'].includes(order.orderStatus) && (
+            <ReplacementShipments key={order.idOrder} order={order} admin canManage={canVerifyPayment}
+              receipt={physicalReturn?.orderId === order.idOrder ? physicalReturn : null} />
+          )}
           {physicalReturn?.orderId === order.idOrder && <section className="panel">
             <h2>Devolución física</h2>
             <p>{{ REQUESTED: 'Solicitada', RECEIVED: 'Recepción confirmada', WAIVED: 'Excepción registrada' }[physicalReturn.status]}</p>

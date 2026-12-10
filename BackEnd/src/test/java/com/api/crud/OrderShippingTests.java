@@ -32,8 +32,11 @@ class OrderShippingTests {
     private ModelMapper mapper;
     private OrderShippingService shipping;
     private OrderService service;
+    private OrderFulfillmentService fulfillment;
+    private OrderQueryService queries;
     private OrderDao orders;
     private OrderWorkflowDao workflow;
+    private ProductLockDao productLocks;
     private ProductPhysical physical;
     private Cart cart;
     private UserModel user;
@@ -51,16 +54,20 @@ class OrderShippingTests {
         ReflectionTestUtils.setField(shipping, "flatRate", "50.00");
         orders = mock(OrderDao.class);
         workflow = mock(OrderWorkflowDao.class);
+        productLocks = mock(ProductLockDao.class);
         UserDao users = mock(UserDao.class);
+        var shipments = mock(OrderShipmentStatusDao.class);
+        queries = new OrderQueryService(
+                orders, users, mock(OrderQueryDao.class), shipments, mock(PaymentDao.class), mapper);
         service =
                 new OrderService(
                         orders,
                         users,
                         workflow,
                         mapper,
-                        mock(DigitalDeliveryService.class),
                         shipping,
-                        mock(PaymentDao.class));
+                        new InventoryService(productLocks));
+        fulfillment = new OrderFulfillmentService(users, workflow, shipments, shipping, service);
         user = new UserModel();
         user.setId(7L);
         user.setFirstName("Nombre del perfil");
@@ -75,7 +82,7 @@ class OrderShippingTests {
         cart.setUserCart(user);
         cart.setItemsCart(new ArrayList<>(List.of(new CartItem(1L, cart, physical, 2))));
         when(workflow.lockCart(7L)).thenReturn(Optional.of(cart));
-        when(workflow.lockProduct(1L)).thenReturn(physical);
+        when(productLocks.lockProduct(1L)).thenReturn(physical);
         doAnswer(
                         call -> {
                             Order order = call.getArgument(0);
@@ -136,7 +143,7 @@ class OrderShippingTests {
         assertEquals(new BigDecimal("50.00"), saved.getShippingCost());
         assertEquals(
                 new BigDecimal("250.00"),
-                service.getMyOrder("buyer@example.com", 10L).getTotalOrder());
+                queries.getMyOrder("buyer@example.com", 10L).getTotalOrder());
     }
 
     @Test
@@ -147,24 +154,24 @@ class OrderShippingTests {
         assertEquals(new BigDecimal("0.00"), result.getShippingCost());
         assertEquals(result.getItemsSubtotal(), result.getTotalOrder());
         order.setPaymentStatus(PaymentStatus.PAID);
-        clearInvocations(workflow);
-        service.updateOrderStatus("buyer@example.com", 10L, OrderStatus.CONFIRMED, "Preparacion");
-        service.updateShipment("buyer@example.com", 10L, tracking("TRACK123"));
+        clearInvocations(workflow, productLocks);
+        fulfillment.updateOrderStatus("buyer@example.com", 10L, OrderStatus.CONFIRMED, "Preparacion");
+        fulfillment.updateShipment("buyer@example.com", 10L, tracking("TRACK123"));
         assertEquals(OrderStatus.CONFIRMED, order.getOrderStatus());
         assertNull(order.getShipmentTracking().getShippedAt());
-        service.updateOrderStatus("buyer@example.com", 10L, OrderStatus.SHIPPED, "Salida");
+        fulfillment.updateOrderStatus("buyer@example.com", 10L, OrderStatus.SHIPPED, "Salida");
         LocalDateTime shippedAt = order.getShipmentTracking().getShippedAt();
         assertNotNull(shippedAt);
-        service.updateOrderStatus("buyer@example.com", 10L, OrderStatus.SHIPPED, "Reintento");
+        fulfillment.updateOrderStatus("buyer@example.com", 10L, OrderStatus.SHIPPED, "Reintento");
         assertEquals(shippedAt, order.getShipmentTracking().getShippedAt());
-        service.updateOrderStatus("buyer@example.com", 10L, OrderStatus.DELIVERED, "Recibido");
+        fulfillment.updateOrderStatus("buyer@example.com", 10L, OrderStatus.DELIVERED, "Recibido");
         LocalDateTime deliveredAt = order.getShipmentTracking().getDeliveredAt();
-        service.updateOrderStatus("buyer@example.com", 10L, OrderStatus.DELIVERED, "Reintento");
+        fulfillment.updateOrderStatus("buyer@example.com", 10L, OrderStatus.DELIVERED, "Reintento");
         assertEquals(deliveredAt, order.getShipmentTracking().getDeliveredAt());
         assertFalse(deliveredAt.isBefore(shippedAt));
         assertEquals(8, physical.getStockProduct());
         verify(workflow, times(3)).saveAudit(argThat(audit -> "ORDER_STATUS".equals(audit.getAction())));
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
     }
 
     @Test
@@ -172,17 +179,17 @@ class OrderShippingTests {
         service.createMyOrder("buyer@example.com", request);
         Order order = savedOrder();
         order.setPaymentStatus(PaymentStatus.PAID);
-        assertThrows(BusinessConflictException.class, () -> service.updateOrderStatus(
+        assertThrows(BusinessConflictException.class, () -> fulfillment.updateOrderStatus(
                 "buyer@example.com", 10L, OrderStatus.SHIPPED, "Salto"));
-        service.updateOrderStatus("buyer@example.com", 10L, OrderStatus.CONFIRMED, "Preparacion");
-        assertThrows(BusinessConflictException.class, () -> service.updateOrderStatus(
+        fulfillment.updateOrderStatus("buyer@example.com", 10L, OrderStatus.CONFIRMED, "Preparacion");
+        assertThrows(BusinessConflictException.class, () -> fulfillment.updateOrderStatus(
                 "buyer@example.com", 10L, OrderStatus.DELIVERED, "Salto"));
-        service.updateShipment("buyer@example.com", 10L, tracking("TRACK123"));
-        service.updateOrderStatus("buyer@example.com", 10L, OrderStatus.SHIPPED, "Salida");
-        assertThrows(BusinessConflictException.class, () -> service.updateOrderStatus(
+        fulfillment.updateShipment("buyer@example.com", 10L, tracking("TRACK123"));
+        fulfillment.updateOrderStatus("buyer@example.com", 10L, OrderStatus.SHIPPED, "Salida");
+        assertThrows(BusinessConflictException.class, () -> fulfillment.updateOrderStatus(
                 "buyer@example.com", 10L, OrderStatus.CONFIRMED, "Volver"));
         order.setPaymentStatus(PaymentStatus.REVIEW);
-        assertThrows(BusinessConflictException.class, () -> service.updateOrderStatus(
+        assertThrows(BusinessConflictException.class, () -> fulfillment.updateOrderStatus(
                 "buyer@example.com", 10L, OrderStatus.DELIVERED, "Revision pendiente"));
     }
 
@@ -193,7 +200,7 @@ class OrderShippingTests {
         order.setPaymentStatus(PaymentStatus.PAID);
         user.setRoles(Set.of(new Role("CLIENT")));
         clearInvocations(workflow);
-        assertThrows(ForbiddenOperationException.class, () -> service.updateOrderStatus(
+        assertThrows(ForbiddenOperationException.class, () -> fulfillment.updateOrderStatus(
                 "buyer@example.com", 10L, OrderStatus.CONFIRMED, "Confirmar"));
         assertEquals(OrderStatus.PENDING, order.getOrderStatus());
         verify(workflow, never()).lockOrder(anyLong());
@@ -236,7 +243,7 @@ class OrderShippingTests {
         digital.setPriceProduct(new BigDecimal("30.00"));
         digital.setDownloadLink("https://example.com/file.zip");
         cart.setItemsCart(new ArrayList<>(List.of(new CartItem(2L, cart, digital, 1))));
-        when(workflow.lockProduct(2L)).thenReturn(digital);
+        when(productLocks.lockProduct(2L)).thenReturn(digital);
         ReflectionTestUtils.setField(shipping, "flatRate", "");
         var result = service.createMyOrder("buyer@example.com", null);
         assertNull(result.getShippingAddress());
@@ -252,7 +259,7 @@ class OrderShippingTests {
         digital.setPriceProduct(new BigDecimal("30.00"));
         digital.setDownloadLink("https://example.com/file.zip");
         cart.getItemsCart().add(new CartItem(2L, cart, digital, 1));
-        when(workflow.lockProduct(2L)).thenReturn(digital);
+        when(productLocks.lockProduct(2L)).thenReturn(digital);
         var result = service.createMyOrder("buyer@example.com", request);
         assertEquals(new BigDecimal("230.00"), result.getItemsSubtotal());
         assertEquals(new BigDecimal("50.00"), result.getShippingCost());
@@ -265,26 +272,26 @@ class OrderShippingTests {
         Order order = savedOrder();
         assertThrows(
                 BusinessConflictException.class,
-                () -> service.updateShipment("buyer@example.com", 10L, tracking("TRACK123")));
+                () -> fulfillment.updateShipment("buyer@example.com", 10L, tracking("TRACK123")));
         order.setPaymentStatus(PaymentStatus.PAID);
         order.setOrderStatus(OrderStatus.CONFIRMED);
         assertThrows(
                 BusinessConflictException.class,
                 () ->
-                        service.updateOrderStatus(
+                        fulfillment.updateOrderStatus(
                                 "buyer@example.com", 10L, OrderStatus.SHIPPED, "Enviar"));
-        service.updateShipment("buyer@example.com", 10L, tracking("TRACK123"));
-        service.updateOrderStatus("buyer@example.com", 10L, OrderStatus.SHIPPED, "Enviar");
+        fulfillment.updateShipment("buyer@example.com", 10L, tracking("TRACK123"));
+        fulfillment.updateOrderStatus("buyer@example.com", 10L, OrderStatus.SHIPPED, "Enviar");
         LocalDateTime shippedAt = order.getShipmentTracking().getShippedAt();
         assertNotNull(shippedAt);
-        service.updateShipment("buyer@example.com", 10L, tracking("TRACK456"));
+        fulfillment.updateShipment("buyer@example.com", 10L, tracking("TRACK456"));
         assertEquals(shippedAt, order.getShipmentTracking().getShippedAt());
-        service.updateOrderStatus(
+        fulfillment.updateOrderStatus(
                 "buyer@example.com", 10L, OrderStatus.DELIVERED, "Entrega confirmada");
         assertNotNull(order.getShipmentTracking().getDeliveredAt());
         assertThrows(
                 BusinessConflictException.class,
-                () -> service.updateShipment("buyer@example.com", 10L, tracking("TRACK789")));
+                () -> fulfillment.updateShipment("buyer@example.com", 10L, tracking("TRACK789")));
     }
 
     @Test
@@ -293,16 +300,16 @@ class OrderShippingTests {
         Order order = savedOrder();
         order.setOrderStatus(OrderStatus.CONFIRMED);
         order.setPaymentStatus(PaymentStatus.PAID);
-        service.updateShipment("buyer@example.com", 10L, tracking("TRACK123"));
+        fulfillment.updateShipment("buyer@example.com", 10L, tracking("TRACK123"));
         clearInvocations(workflow);
-        service.updateShipment("buyer@example.com", 10L, tracking("TRACK456"));
+        fulfillment.updateShipment("buyer@example.com", 10L, tracking("TRACK456"));
         ArgumentCaptor<OrderChangeAudit> audit = ArgumentCaptor.forClass(OrderChangeAudit.class);
         verify(workflow).saveAudit(audit.capture());
         assertEquals("TRACK123", audit.getValue().getPreviousValue());
         assertEquals("TRACK456", audit.getValue().getNewValue());
         assertEquals("Calle de prueba", order.getShippingAddress().getStreet());
         assertEquals(
-                "TRACK456", service.getAdminOrder(10L).getShipmentTracking().getTrackingNumber());
+                "TRACK456", queries.getAdminOrder(10L).getShipmentTracking().getTrackingNumber());
     }
 
     @Test
@@ -314,7 +321,7 @@ class OrderShippingTests {
         user.setRoles(Set.of(new Role("CLIENT")));
         assertThrows(
                 ForbiddenOperationException.class,
-                () -> service.updateShipment("buyer@example.com", 10L, tracking("TRACK123")));
+                () -> fulfillment.updateShipment("buyer@example.com", 10L, tracking("TRACK123")));
         ShipmentTrackingUpdateRequestDTO invalid = tracking("TRACK123");
         invalid.setTrackingUrl("javascript:alert(1)");
         assertThrows(

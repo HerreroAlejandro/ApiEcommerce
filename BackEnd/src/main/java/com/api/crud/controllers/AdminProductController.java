@@ -3,7 +3,7 @@ package com.api.crud.controllers;
 import com.api.crud.DTO.*;
 import com.api.crud.exceptions.ResourceNotFoundException;
 import com.api.crud.models.enums.ProductType;
-import com.api.crud.services.ProductService;
+import com.api.crud.services.AdminProductService;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -27,7 +27,7 @@ public class AdminProductController {
     private static final Logger logger = LoggerFactory.getLogger(AdminProductController.class);
 
     @Autowired
-    private ProductService productService;
+    private AdminProductService productService;
 
     @PostMapping(path = "/SaveProduct")
     public ResponseEntity<String> saveProduct(@Valid @RequestBody ProductSaveDTO productSaveDTO) {

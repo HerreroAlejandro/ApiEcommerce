@@ -44,4 +44,9 @@ public class ProductDigital extends Product {
     }
 
     public ProductDigital() {}
+
+    @Override
+    public boolean allowsMultipleUnitsPerPurchase() {
+        return false;
+    }
 }

@@ -37,7 +37,7 @@ public class ChargebackLifecycle {
 
     // Called only with a canonical, identity-checked payment while holding its order lock.
     @Transactional(propagation = Propagation.MANDATORY)
-    public boolean apply(Payment payment, MercadoPagoClient.VerifiedPayment remote) {
+    public boolean apply(Payment payment, PaymentOrderReader.VerifiedPayment remote) {
         List<ChargebackCase> history = new ArrayList<>(cases.getByPaymentId(payment.getId()));
         for (String caseId : remote.chargebackCaseIds()) {
             if (history.stream().anyMatch(record -> record.getProviderCaseId().equals(caseId)))
@@ -89,14 +89,14 @@ public class ChargebackLifecycle {
         }
         if (lost) {
             payment.setReviewReason(PaymentReviewReason.CHARGEBACK_LOST);
-            if (primary) order.setPaymentStatus(PaymentStatus.CHARGED_BACK);
+            if (primary) OrderTransitions.recordLostChargeback(order);
         } else if (open || !credited) {
             payment.setReviewReason(PaymentReviewReason.CHARGEBACK);
         } else if (!primary) {
             payment.setReviewReason(PaymentReviewReason.DUPLICATE_PAYMENT);
         } else if (remote.refundedAmount().compareTo(remote.amount()) == 0) {
             payment.setReviewReason(PaymentReviewReason.NONE);
-            order.setPaymentStatus(PaymentStatus.REFUNDED);
+            OrderTransitions.recordFullRefund(order);
             if (before != PaymentStatus.REFUNDED) {
                 deliveries.revokeOrder(order);
                 orders.cancelRefundedOrder(order);
@@ -132,10 +132,7 @@ public class ChargebackLifecycle {
                 hold(order);
             } else {
                 payment.setReviewReason(PaymentReviewReason.NONE);
-                order.setPaymentStatus(
-                        remote.refundedAmount().signum() == 0
-                                ? PaymentStatus.PAID
-                                : PaymentStatus.PARTIALLY_REFUNDED);
+                OrderTransitions.recordVerifiedBalance(order, remote.refundedAmount().signum() != 0);
                 if (before != order.getPaymentStatus()) deliveries.restorePaidOrderAccess(order);
             }
         }
@@ -150,7 +147,7 @@ public class ChargebackLifecycle {
 
     private void hold(Order order) {
         if (order.getPaymentStatus() != PaymentStatus.REVIEW) {
-            order.setPaymentStatus(PaymentStatus.REVIEW);
+            OrderTransitions.holdPaymentForReview(order);
             deliveries.revokeOrder(order);
         }
     }

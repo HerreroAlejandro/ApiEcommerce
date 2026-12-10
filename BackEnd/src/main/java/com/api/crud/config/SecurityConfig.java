@@ -110,6 +110,10 @@ public class SecurityConfig {
                                                 "/admin/orders/*/physical-return",
                                                 "/admin/orders/*/physical-return/**")
                                         .hasAuthority("ADMIN")
+                                        .requestMatchers(HttpMethod.POST, "/admin/orders/*/replacement-shipments")
+                                        .hasAuthority("ADMIN")
+                                        .requestMatchers(HttpMethod.PATCH, "/admin/orders/*/replacement-shipments/**")
+                                        .hasAuthority("ADMIN")
                                         .requestMatchers("/admin/orders/**")
                                         .hasAnyAuthority("ADMIN", "SUPPORT")
                                         .requestMatchers(HttpMethod.GET, "/admin/order-items/**")

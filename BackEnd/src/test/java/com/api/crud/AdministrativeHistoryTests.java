@@ -17,14 +17,14 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 class AdministrativeHistoryTests {
-    private OrderWorkflowDao orders;
+    private OrderQueryDao orders;
     private CartChangeAuditDao carts;
     private UserModel actor;
     private AdministrativeHistoryService service;
 
     @BeforeEach
     void setUp() {
-        orders = mock(OrderWorkflowDao.class);
+        orders = mock(OrderQueryDao.class);
         carts = mock(CartChangeAuditDao.class);
         UserDao users = mock(UserDao.class);
         actor = new UserModel();

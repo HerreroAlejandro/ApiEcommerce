@@ -35,6 +35,7 @@ class DigitalDeliveryServiceTests {
     private UserDao users;
     private DigitalFileGateway files;
     private DigitalDeliveryService service;
+    private DigitalDeliveryCompletionService completion;
     private Order order;
     private OrderItem item;
     private DigitalDelivery delivery;
@@ -47,12 +48,13 @@ class DigitalDeliveryServiceTests {
         users = mock(UserDao.class);
         files = mock(DigitalFileGateway.class);
         OrderDao orders = mock(OrderDao.class);
+        var deliveryWorkflow = new DigitalDeliveryWorkflow(deliveries, workflow, users);
+        completion = new DigitalDeliveryCompletionService(deliveries, deliveryWorkflow);
         service =
                 new DigitalDeliveryService(
                         deliveries,
                         orders,
-                        workflow,
-                        users,
+                        deliveryWorkflow,
                         new ModelMapperConfig().modelMapper(),
                         files);
         ReflectionTestUtils.setField(service, "events", mock(ApplicationEventPublisher.class));
@@ -162,7 +164,8 @@ class DigitalDeliveryServiceTests {
     @Test
     void interruptedTransferRestoresAttemptAndInvalidatesTheToken() throws Exception {
         var token = service.issueToken("buyer@example.com", 20L);
-        DigitalDeliveryController controller = new DigitalDeliveryController(service, files);
+        DigitalDeliveryController controller = new DigitalDeliveryController(
+                service, files, new DigitalDownloadService(service, completion));
         var auth = new UsernamePasswordAuthenticationToken("buyer@example.com", null);
         doThrow(new IOException("Transferencia interrumpida")).when(files).stream(any(), any());
         assertThrows(
@@ -179,6 +182,49 @@ class DigitalDeliveryServiceTests {
         assertEquals(0, delivery.getAttemptCount());
         assertNull(delivery.getTokenHash());
         assertNotEquals(token.getToken(), service.issueToken("buyer@example.com", 20L).getToken());
+    }
+
+    @Test
+    void staffCanConfirmTheRemainingDigitalItemWithoutConsumingAnotherAttempt() {
+        order.setDeliveryMethod(DeliveryMethod.DIGITAL_DOWNLOAD);
+        UserModel support = new UserModel();
+        support.setId(8L);
+        support.setRoles(Set.of(new Role("SUPPORT")));
+        when(users.getUserByEmail("support@example.com")).thenReturn(Optional.of(support));
+
+        OrderItem otherItem = new OrderItem(order, new ProductDigital(), 1, BigDecimal.TEN);
+        otherItem.setIdOrderItem(12L);
+        var other = new DigitalDelivery();
+        other.setId(21L);
+        other.setOrderItem(otherItem);
+        other.setStatus(DigitalDeliveryStatus.AVAILABLE);
+        order.setItemsOrder(List.of(item, otherItem));
+        when(deliveries.getByOrderId(10L)).thenReturn(List.of(delivery, other));
+        when(deliveries.getById(21L)).thenReturn(Optional.of(other));
+        when(deliveries.lockById(21L)).thenReturn(Optional.of(other));
+
+        var token = service.issueToken("buyer@example.com", 20L);
+        service.claim("buyer@example.com", 20L, token.getToken());
+        completion.completeDownload("buyer@example.com", 20L);
+        assertNotNull(delivery.getFirstDownloadedAt());
+        assertEquals(OrderStatus.PENDING, order.getOrderStatus());
+        assertThrows(BusinessConflictException.class,
+                () -> completion.confirmDelivery("support@example.com", 21L, "Archivo recibido"));
+
+        other.setAttemptedAt(LocalDateTime.now());
+        other.setAttemptCount(1);
+        completion.confirmDelivery("support@example.com", 21L, "Archivo recibido");
+        var confirmedAt = other.getFirstDownloadedAt();
+        completion.confirmDelivery("support@example.com", 21L, "Confirmacion repetida");
+
+        assertNotNull(confirmedAt);
+        assertEquals(confirmedAt, other.getFirstDownloadedAt());
+        assertEquals(1, other.getAttemptCount());
+        assertEquals(OrderStatus.DELIVERED, order.getOrderStatus());
+        verify(workflow).saveAudit(argThat(audit ->
+                "DIGITAL_DELIVERY_CONFIRMED".equals(audit.getAction())));
+        verify(workflow).saveAudit(argThat(audit ->
+                "DIGITAL_ORDER_DELIVERED".equals(audit.getAction())));
     }
 
     @Test

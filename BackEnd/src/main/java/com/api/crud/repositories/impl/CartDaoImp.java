@@ -1,11 +1,11 @@
 package com.api.crud.repositories.impl;
 
-import com.api.crud.DTO.CartAdminFilterDTO;
 import com.api.crud.DTO.CartAdminListDTO;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.Cart;
 import com.api.crud.models.entity.UserModel;
 import com.api.crud.repositories.CartDao;
+import com.api.crud.repositories.CartSearchCriteria;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -71,30 +71,30 @@ public class CartDaoImp implements CartDao {
     }
 
     @Override
-    public Page<CartAdminListDTO> getCarts(CartAdminFilterDTO filter, Pageable pageable) {
+    public Page<CartAdminListDTO> getCarts(CartSearchCriteria criteria, Pageable pageable) {
         String totalFilter =
                 "(SELECT COALESCE(SUM(t.productCartItem.priceProduct * t.amountCartItem), 0) FROM CartItem t WHERE t.cart = c)";
         StringBuilder where = new StringBuilder(" WHERE 1=1");
         Map<String, Object> params = new HashMap<>();
-        if (filter.getActive() != null) {
+        if (criteria.active() != null) {
             where.append(" AND c.active = :active");
-            params.put("active", filter.getActive());
+            params.put("active", criteria.active());
         }
-        if (filter.getMinTotal() != null) {
+        if (criteria.minTotal() != null) {
             where.append(" AND ").append(totalFilter).append(" >= :minTotal");
-            params.put("minTotal", filter.getMinTotal());
+            params.put("minTotal", criteria.minTotal());
         }
-        if (filter.getMaxTotal() != null) {
+        if (criteria.maxTotal() != null) {
             where.append(" AND ").append(totalFilter).append(" <= :maxTotal");
-            params.put("maxTotal", filter.getMaxTotal());
+            params.put("maxTotal", criteria.maxTotal());
         }
-        if (filter.getProductId() != null) {
+        if (criteria.productId() != null) {
             where.append(
                     " AND EXISTS (SELECT f.idCartItem FROM CartItem f WHERE f.cart = c AND f.productCartItem.idProduct = :productId AND f.amountCartItem >= :quantity)");
-            params.put("productId", filter.getProductId());
+            params.put("productId", criteria.productId());
             params.put(
                     "quantity",
-                    filter.getMinProductQuantity() == null ? 1 : filter.getMinProductQuantity());
+                    criteria.minProductQuantity() == null ? 1 : criteria.minProductQuantity());
         }
         Map<String, String> allowed =
                 Map.of(

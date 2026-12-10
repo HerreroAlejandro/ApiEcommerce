@@ -23,9 +23,11 @@ public class PaymentService {
 
     private final PaymentConfirmationService confirmations;
 
-    private final MercadoPagoClient client;
+    private final CheckoutGateway checkoutGateway;
 
-    private final MercadoPagoWebhookVerifier verifier;
+    private final PaymentOrderReader paymentOrders;
+
+    private final PaymentWebhookVerifier verifier;
 
     private final PaymentDao payments;
 
@@ -35,37 +37,48 @@ public class PaymentService {
 
     private final ModelMapper mapper;
     private final ChargebackService chargebacks;
+    private final LatePaymentService latePayments;
 
     public PaymentService(
             PaymentCheckoutPersistence checkout,
             PaymentConfirmationService confirmations,
-            MercadoPagoClient client,
-            MercadoPagoWebhookVerifier verifier,
+            CheckoutGateway checkoutGateway,
+            PaymentOrderReader paymentOrders,
+            PaymentWebhookVerifier verifier,
             PaymentDao payments,
             OrderDao orders,
             UserDao users,
             ModelMapper mapper,
-            ChargebackService chargebacks) {
+            ChargebackService chargebacks,
+            LatePaymentService latePayments) {
         this.checkout = checkout;
         this.confirmations = confirmations;
-        this.client = client;
+        this.checkoutGateway = checkoutGateway;
+        this.paymentOrders = paymentOrders;
         this.verifier = verifier;
         this.payments = payments;
         this.orders = orders;
         this.users = users;
         this.mapper = mapper;
         this.chargebacks = chargebacks;
+        this.latePayments = latePayments;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CheckoutResponseDTO createCheckout(String email, Long orderId) {
-        String reference = checkout.prepare(email, orderId);
-        return checkout.ensureOrder(email, reference);
+        String reference = checkout.existingReference(email, orderId);
+        if (reference == null) {
+            reference = checkout.prepare(email, orderId, checkoutGateway.getExcludedPaymentTypes());
+        }
+        var dispatch = checkout.pendingDispatch(email, reference);
+        if (dispatch.existing() != null) return dispatch.existing();
+        return checkout.recordAcceptance(
+                email, reference, checkoutGateway.createOrder(dispatch.request()));
     }
 
     public void webhook(String dataId, String requestId, String signature) {
         verifier.verify(dataId, requestId, signature);
-        confirmations.applyOrder(client.getOrder(dataId));
+        confirmations.applyOrder(paymentOrders.getOrder(dataId));
         chargebacks.synchronizeOrderCases(dataId);
     }
 
@@ -114,7 +127,8 @@ public class PaymentService {
 
     public List<PaymentAdminResponseDTO> synchronize(String email, String providerOrderId) {
         if (!user(email).getRoleNames().contains("ADMIN")) throw new ForbiddenOperationException();
-        List<PaymentResponseDTO> result = confirmations.applyOrder(client.getOrder(providerOrderId));
+        List<PaymentResponseDTO> result =
+                confirmations.applyOrder(paymentOrders.getOrder(providerOrderId));
         if (result == null)
             throw new ResourceNotFoundException("El pago no pertenece a una orden de esta API");
         chargebacks.synchronizeOrderCases(providerOrderId);
@@ -131,11 +145,11 @@ public class PaymentService {
         String providerOrderId =
                 payments.getProviderOrderIdByPaymentId(paymentId)
                         .orElseThrow(ResourceNotFoundException::new);
-        var remote = client.getOrder(providerOrderId);
+        var remote = paymentOrders.getOrder(providerOrderId);
         if (confirmations.applyOrder(remote) == null) {
             throw new ResourceNotFoundException("El pago no pertenece a una orden de esta API");
         }
-        return confirmations.continueLateApproval(
+        return latePayments.continueLateApproval(
                 remote, paymentId, actor.getId(), reason);
     }
 

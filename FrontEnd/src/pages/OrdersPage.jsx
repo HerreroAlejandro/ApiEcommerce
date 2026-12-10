@@ -1,8 +1,10 @@
 import { useCallback, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { api } from '../lib/api';
+import { ReplacementShipments } from '../components/ReplacementShipments';
 import {
   dateTime,
+  digitalDeliveryLabel,
   money,
   orderLabels,
   paymentLabels,
@@ -73,7 +75,7 @@ export function OrdersPage() {
                   <p>{dateTime(order.purchaseDateOrder)}</p>
                 </div>
                 <div className="order-statuses">
-                  <Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} />
+                  {order.paymentStatus !== 'REFUNDED' && <Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} />}
                   <Status value={order.paymentStatus} labels={paymentLabels} />
                 </div>
                 <strong>{money(order.totalOrder)}</strong>
@@ -192,6 +194,12 @@ export function OrderPage() {
       </div>
     );
   const { order, deliveries, payments } = data;
+  const digitalItems = order.itemsOrder.filter((item) => item.productType === 'DIGITAL');
+  const mixed = order.deliveryMethod === 'SHIPPING' && digitalItems.length > 0;
+  const physicalStatus = order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus;
+  const physicalLabel = order.shipmentReturned ? 'Devuelto' : orderLabels[order.orderStatus];
+  const digitalItemsWithoutAccess = digitalItems.filter((item) =>
+    !deliveries.some((delivery) => delivery.orderItemId === item.idOrderItem));
   const canPay =
     order.orderStatus === 'PENDING' &&
     ['PENDING', 'FAILED'].includes(order.paymentStatus) &&
@@ -212,7 +220,11 @@ export function OrderPage() {
           </button>
         }
       >
-        <Status value={order.shipmentReturned ? 'SHIPMENT_RETURNED' : order.orderStatus} labels={{ ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} />{' '}
+        {(mixed || order.paymentStatus !== 'REFUNDED') && (
+          <Status value={physicalStatus} labels={mixed
+            ? { [physicalStatus]: `Envío físico · ${physicalLabel}` }
+            : { ...orderLabels, SHIPMENT_RETURNED: 'Envío devuelto' }} />
+        )}{' '}
         <Status value={order.paymentStatus} labels={paymentLabels} />
       </PageTitle>
       <ErrorMessage error={problem} />
@@ -276,30 +288,36 @@ export function OrderPage() {
               )}
             </section>
           )}
-          {deliveries.length > 0 && (
+          {order.deliveryMethod === 'SHIPPING' && ['SHIPPED', 'DELIVERED'].includes(order.orderStatus) && (
+            <ReplacementShipments key={order.idOrder} order={order} />
+          )}
+          {(deliveries.length > 0 || digitalItemsWithoutAccess.length > 0) && (
             <section className="panel">
               <h2>
                 <Icon name="download" /> Tus descargas
               </h2>
-              <p className="muted">
+              {deliveries.length > 0 && <p className="muted">
                 Cada producto admite dos descargas durante los siete días posteriores a su
                 habilitación. Si necesitás otro intento, contactá al comercio.
-              </p>
+              </p>}
+              {digitalItemsWithoutAccess.map((item) => (
+                <div className="delivery-row" key={`item-${item.idOrderItem}`}>
+                  <div>
+                    <h3>{item.productName}</h3>
+                    <small>{digitalDeliveryLabel(null, order, item)}</small>
+                  </div>
+                </div>
+              ))}
               {deliveries.map((delivery) => (
                 <div className="delivery-row" key={delivery.id}>
                   <div>
                     <h3>{delivery.productName}</h3>
                     <small>
-                      {delivery.expired && delivery.status !== 'REVOKED' ? 'Plazo vencido' : {
-                        AVAILABLE: `Descargas disponibles: ${delivery.downloadsRemaining}`,
-                        USED: 'Descargas agotadas',
-                        REVOKED: 'Acceso suspendido',
-                      }[delivery.status] || delivery.status}
+                      {digitalDeliveryLabel(delivery, order)}
                     </small>
                     {delivery.status !== 'REVOKED' && delivery.accessExpiresAt && (
                       <small> · Hasta {new Date(delivery.accessExpiresAt).toLocaleString('es-AR')}</small>
                     )}
-                    {delivery.firstDownloadedAt && <small> · Descargado</small>}
                   </div>
                   <button
                     className="button button-outline button-small"

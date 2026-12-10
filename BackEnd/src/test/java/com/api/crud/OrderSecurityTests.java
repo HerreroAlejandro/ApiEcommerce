@@ -25,17 +25,24 @@ import com.api.crud.services.CartService;
 import com.api.crud.services.ChargebackPersistence;
 import com.api.crud.services.ChargebackService;
 import com.api.crud.services.DigitalDeliveryService;
+import com.api.crud.services.DigitalDeliveryCompletionService;
+import com.api.crud.services.DigitalDownloadService;
 import com.api.crud.services.DigitalFileGateway;
 import com.api.crud.services.EmailService;
 import com.api.crud.services.EmailVerificationService;
 import com.api.crud.services.OrderItemService;
+import com.api.crud.services.OrderFulfillmentService;
+import com.api.crud.services.OrderQueryService;
 import com.api.crud.services.OrderService;
 import com.api.crud.services.PaymentRefundService;
 import com.api.crud.services.PaymentService;
 import com.api.crud.services.PhysicalReturnService;
 import com.api.crud.services.StoreSaleService;
 import com.api.crud.services.UserRoleService;
-import com.api.crud.services.UserService;
+import com.api.crud.services.AdminUserService;
+import com.api.crud.services.UserAuthenticationService;
+import com.api.crud.services.UserPasswordService;
+import com.api.crud.services.UserProfileService;
 
 import org.junit.jupiter.api.*;
 import org.modelmapper.ModelMapper;
@@ -179,12 +186,15 @@ class OrderSecurityTests {
         @Bean
         DigitalDeliveryController digitalDeliveryController() {
             return new DigitalDeliveryController(
-                    digitalDeliveryService(), mock(DigitalFileGateway.class));
+                    digitalDeliveryService(),
+                    mock(DigitalFileGateway.class),
+                    mock(DigitalDownloadService.class));
         }
 
         @Bean
         AdminDigitalDeliveryController adminDigitalDeliveryController() {
-            return new AdminDigitalDeliveryController(digitalDeliveryService());
+            return new AdminDigitalDeliveryController(
+                    digitalDeliveryService(), mock(DigitalDeliveryCompletionService.class));
         }
 
         @Bean
@@ -216,13 +226,25 @@ class OrderSecurityTests {
         }
 
         @Bean
-        OrderController orderController(OrderService service) {
-            return new OrderController(service);
+        OrderQueryService orderQueryService() {
+            return mock(OrderQueryService.class);
         }
 
         @Bean
-        AdminOrderController adminOrderController(OrderService service) {
-            return new AdminOrderController(service, administrativeHistoryService());
+        OrderController orderController(OrderService service, OrderQueryService queries) {
+            return new OrderController(service, queries);
+        }
+
+        @Bean
+        OrderFulfillmentService orderFulfillmentService() {
+            return mock(OrderFulfillmentService.class);
+        }
+
+        @Bean
+        AdminOrderController adminOrderController(
+                OrderService service, OrderFulfillmentService fulfillment, OrderQueryService queries) {
+            return new AdminOrderController(
+                    service, fulfillment, queries, administrativeHistoryService());
         }
 
         @Bean
@@ -256,8 +278,23 @@ class OrderSecurityTests {
         }
 
         @Bean
-        UserService userService() {
-            return mock(UserService.class);
+        UserAuthenticationService userAuthenticationService() {
+            return mock(UserAuthenticationService.class);
+        }
+
+        @Bean
+        UserPasswordService userPasswordService() {
+            return mock(UserPasswordService.class);
+        }
+
+        @Bean
+        UserProfileService userProfileService() {
+            return mock(UserProfileService.class);
+        }
+
+        @Bean
+        AdminUserService adminUserService() {
+            return mock(AdminUserService.class);
         }
 
         @Bean
@@ -335,10 +372,10 @@ class OrderSecurityTests {
 
     @Test
     void clientCannotReadAdminOrdersAndAnonymousCannotReadOwnOrders() throws Exception {
-        mvc.perform(get("/admin/orders").header("Authorization", "Bearer client"))
+        mvc.perform(get("/admin/orders/getOrders").header("Authorization", "Bearer client"))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/orders")).andExpect(status().isUnauthorized());
-        verifyNoInteractions(context.getBean(OrderService.class));
+        mvc.perform(get("/orders/getMyOrders")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(context.getBean(OrderQueryService.class));
     }
 
     @Test

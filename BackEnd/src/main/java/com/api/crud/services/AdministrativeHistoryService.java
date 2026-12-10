@@ -16,13 +16,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(readOnly = true)
 public class AdministrativeHistoryService {
-    private final OrderWorkflowDao orders;
+    private final OrderQueryDao orders;
     private final CartChangeAuditDao carts;
     private final UserDao users;
     private final ModelMapper mapper;
 
     public AdministrativeHistoryService(
-            OrderWorkflowDao orders, CartChangeAuditDao carts, UserDao users, ModelMapper mapper) {
+            OrderQueryDao orders, CartChangeAuditDao carts, UserDao users, ModelMapper mapper) {
         this.orders = orders;
         this.carts = carts;
         this.users = users;

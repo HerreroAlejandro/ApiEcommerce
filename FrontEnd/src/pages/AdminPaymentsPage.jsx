@@ -42,6 +42,7 @@ export function AdminPaymentsPage() {
   const [selected, setSelected] = useState(null);
   const [order, setOrder] = useState(null);
   const [refunds, setRefunds] = useState([]);
+  const [detailsReady, setDetailsReady] = useState(false);
   const [refundAttempts, setRefundAttempts] = useState({});
   const [expandedRefundId, setExpandedRefundId] = useState(null);
   const [attemptPages, setAttemptPages] = useState({});
@@ -88,8 +89,9 @@ export function AdminPaymentsPage() {
     finally { setBusy(false); }
   }
 
-  async function selectPayment(payment, orderId = payment.orderId) {
+  async function selectPayment(payment, orderId = payment.orderId, refreshPayment = false) {
     setSelected(payment);
+    setDetailsReady(false);
     setOrder(null);
     setRefunds([]);
     setRefundAttempts({});
@@ -102,14 +104,23 @@ export function AdminPaymentsPage() {
     setBusy(true);
     try {
       if (orderId) {
-        const detail = await api.adminOrder(orderId);
+        const [detail, payments] = await Promise.all([
+          api.adminOrder(orderId),
+          refreshPayment ? api.adminPayments(orderId) : null,
+        ]);
         setOrder(detail);
+        if (payments) {
+          const updated = payments.find((entry) => entry.id === payment.id);
+          setSelected(updated ? { ...payment, ...updated } : null);
+          setOrderPayments(payments);
+        }
       }
       try {
         setRefunds(await api.adminPaymentRefundHistory(payment.id));
       } catch (problem) {
         if (problem.status !== 404) throw problem;
       }
+      setDetailsReady(true);
     } catch (problem) { setError(problem); }
     finally { setBusy(false); }
   }
@@ -168,7 +179,7 @@ export function AdminPaymentsPage() {
         successMessage = `Nuevo intento de reembolso: ${refundLabels[result.status] || result.status}.`;
       }
       setAction(null);
-      await selectPayment(paymentToRefresh, order?.idOrder || selected.orderId);
+      await selectPayment(paymentToRefresh, order?.idOrder || selected.orderId, true);
       setMessage(successMessage);
       if (mode === 'review') await loadReview();
     } catch (problem) { setError(problem); }
@@ -231,8 +242,12 @@ export function AdminPaymentsPage() {
   const hasRemaining = selected && Number(selected.amount) > Number(selected.refundedAmount || 0);
   const refundableProviderState = selected && ['approved', 'charged_back'].includes(selected.providerStatus);
   const eligibleReview = selected && ['NONE', 'LATE_APPROVAL', 'DUPLICATE_PAYMENT', 'PARTIAL_REFUND'].includes(selected.reviewReason);
-  const refundCanStart = hasRemaining && refundableProviderState && eligibleReview && (!refund || refund.status === 'CONFIRMED');
-  const canContinueLatePayment = selected?.reviewReason === 'LATE_APPROVAL'
+  const refundCanStart = detailsReady && hasRemaining && refundableProviderState && eligibleReview
+    && (!refund || (refund.status === 'CONFIRMED' && refund.itemized));
+  const canRefundItems = order?.itemsOrder?.some(
+    (item) => item.amountOrderItem > (item.refundRequestedQuantity ?? 0),
+  );
+  const canContinueLatePayment = detailsReady && selected?.reviewReason === 'LATE_APPROVAL'
     && selected.providerStatus === 'approved'
     && order?.orderStatus === 'EXPIRED'
     && order?.paymentStatus === 'REVIEW'
@@ -287,16 +302,16 @@ export function AdminPaymentsPage() {
 
       <div className="admin-actions admin-payment-actions">
         {canContinueLatePayment && <button className="button button-small" disabled={busy} onClick={() => setAction({ kind: 'continue', title: 'Continuar compra pagada' })}>Continuar compra</button>}
-        {refundCanStart && <><button className="button button-small" disabled={busy} onClick={() => setAction({ kind: 'full', title: 'Reembolso total' })}>Reembolsar saldo disponible</button>{order?.itemsOrder?.length > 0 && <button className="button button-outline button-small" disabled={busy} onClick={() => setAction({ kind: 'items', title: 'Reembolso por artículos' })}>Reembolso parcial por artículos</button>}</>}
+        {refundCanStart && <><button className="button button-small" disabled={busy} onClick={() => setAction({ kind: 'full', title: 'Reembolso total' })}>Reembolsar saldo disponible</button>{canRefundItems && <button className="button button-outline button-small" disabled={busy} onClick={() => setAction({ kind: 'items', title: 'Reembolso por artículos' })}>Reembolso parcial por artículos</button>}</>}
         {refund?.status === 'REJECTED' && refund.currentAttemptId && <button className="button button-small" disabled={busy} onClick={() => setAction({ kind: 'retry', title: 'Reintentar reembolso', attemptId: refund.currentAttemptId })}>Reintentar rechazo verificado</button>}
         {order && <Link className="button button-outline button-small" to={`/admin/pedidos/${order.idOrder}`}>Abrir pedido</Link>}
       </div>
-      {!refundCanStart && hasRemaining && <p className="admin-inline-note">El backend no habilita un nuevo reembolso para el estado o la observación actual. No fuerces el cambio manualmente; revisá el caso antes de actuar.</p>}
+      {detailsReady && !refundCanStart && hasRemaining && <p className="admin-inline-note">El estado actual del pago requiere revisión antes de iniciar otro reembolso.</p>}
 
       {action && <form className="admin-payment-action-form" onSubmit={submitAction}><div className="admin-panel-heading"><h3>{action.title}</h3><button className="text-button" type="button" onClick={() => setAction(null)}>Cerrar</button></div>
         {action.kind === 'continue' && <p className="admin-inline-note">Se consultará el estado actual en Mercado Pago. Si sigue aprobado y hay stock para todos los productos físicos, el pedido volverá a PENDING y quedará pendiente de preparación. Si no alcanza el stock, seguirá vencido y deberá resolverse mediante reembolso.</p>}
         {action.kind === 'items' && order?.itemsOrder?.map((item) => {
-          const available = Math.max(0, item.amountOrderItem - item.refundRequestedQuantity);
+          const available = Math.max(0, item.amountOrderItem - (item.refundRequestedQuantity ?? 0));
           return <div className="admin-refund-line" key={item.idOrderItem}><div><strong>{item.productName}</strong><small>#{item.idOrderItem} · {available} unidades reembolsables · {money(item.priceOrderItem)} por unidad</small></div><Field label="Cantidad" name={`quantity-${item.idOrderItem}`} type="number" min="0" max={available} step="1" value={quantities[item.idOrderItem] || ''} onChange={(event) => setQuantities((current) => ({ ...current, [item.idOrderItem]: event.target.value }))} /></div>;
         })}
         {action.kind === 'retry' && <p className="muted">Se creará un nuevo intento solo para el rechazo verificado #{action.attemptId}.</p>}

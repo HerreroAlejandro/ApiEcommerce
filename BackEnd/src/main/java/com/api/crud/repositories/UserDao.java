@@ -1,6 +1,5 @@
 package com.api.crud.repositories;
 
-import com.api.crud.DTO.UserUpdateRequestDTO;
 import com.api.crud.models.entity.UserModel;
 import com.api.crud.models.enums.AccountStatus;
 
@@ -19,8 +18,6 @@ public interface UserDao {
     public List<UserModel> getUserByName(String firstName, String lastName);
 
     Optional<UserModel> getUserByEmail(String email);
-
-    UserModel updateMyProfile(String email, UserUpdateRequestDTO dto);
 
     List<UserModel> getUsers();
 

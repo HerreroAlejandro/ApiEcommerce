@@ -9,7 +9,10 @@ import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
 import com.api.crud.models.enums.*;
 import com.api.crud.repositories.*;
-import com.api.crud.services.DigitalDeliveryService;
+import com.api.crud.services.InventoryService;
+import com.api.crud.services.OrderExpirationService;
+import com.api.crud.services.OrderFulfillmentService;
+import com.api.crud.services.OrderQueryService;
 import com.api.crud.services.OrderService;
 import com.api.crud.services.OrderShippingService;
 
@@ -33,12 +36,23 @@ import java.util.concurrent.locks.ReentrantLock;
 class OrderServiceTests {
 
     private OrderService service;
+    private OrderFulfillmentService fulfillment;
+    private OrderExpirationService expiration;
 
     private OrderDao orders;
 
     private UserDao users;
 
     private OrderWorkflowDao workflow;
+    private ProductLockDao productLocks;
+
+    private OrderQueryService queries;
+
+    private OrderQueryDao orderReads;
+
+    private OrderShipmentStatusDao shipments;
+
+    private PaymentDao payments;
 
     private UserModel user;
 
@@ -77,15 +91,24 @@ class OrderServiceTests {
         orders = mock(OrderDao.class);
         users = mock(UserDao.class);
         workflow = mock(OrderWorkflowDao.class);
+        productLocks = mock(ProductLockDao.class);
+        orderReads = mock(OrderQueryDao.class);
+        payments = mock(PaymentDao.class);
+        shipments = mock(OrderShipmentStatusDao.class);
+        var mapper = new ModelMapperConfig().modelMapper();
+        queries = new OrderQueryService(orders, users, orderReads, shipments, payments, mapper);
+        var shipping = shippingService();
+        var inventory = new InventoryService(productLocks);
+        expiration = new OrderExpirationService(workflow, inventory);
         service =
                 new OrderService(
                         orders,
                         users,
                         workflow,
-                        new ModelMapperConfig().modelMapper(),
-                        mock(DigitalDeliveryService.class),
-                        shippingService(),
-                        mock(PaymentDao.class));
+                        mapper,
+                        shipping,
+                        inventory);
+        fulfillment = new OrderFulfillmentService(users, workflow, shipments, shipping, service);
         user = new UserModel();
         user.setId(7L);
         user.setEmail("client@example.com");
@@ -100,7 +123,7 @@ class OrderServiceTests {
         cart.setIdCart(12L);
         cart.getItemsCart().add(new CartItem(1L, cart, product, 2));
         when(workflow.lockCart(7L)).thenReturn(Optional.of(cart));
-        when(workflow.lockProduct(4L)).thenReturn(product);
+        when(productLocks.lockProduct(4L)).thenReturn(product);
         order = new Order();
         order.setIdOrder(10L);
         order.setUserOrder(user);
@@ -148,7 +171,7 @@ class OrderServiceTests {
         // Simulates the DAO's product write lock, held until the transaction finishes.
         // Actual MySQL locking must also be checked in an isolated integration environment.
         ReentrantLock productLock = new ReentrantLock();
-        when(workflow.lockProduct(4L))
+        when(productLocks.lockProduct(4L))
                 .thenAnswer(
                         call -> {
                             productLock.lock();
@@ -235,7 +258,7 @@ class OrderServiceTests {
                 ExceptionProblems.status(
                                 assertThrows(
                                         ApplicationException.class,
-                                        () -> service.getMyOrder("client@example.com", 10L)))
+                                        () -> queries.getMyOrder("client@example.com", 10L)))
                         .value());
         assertThrows(
                 ApplicationException.class,
@@ -248,7 +271,7 @@ class OrderServiceTests {
         order.setStockDeducted(false);
         service.cancelMyOrder("client@example.com", 10L, "Cancelar orden anterior");
         assertEquals(5, product.getStockProduct());
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
     }
 
     @Test
@@ -257,7 +280,7 @@ class OrderServiceTests {
         service.cancelMyOrder("client@example.com", 10L, "Reintento");
         assertEquals(7, product.getStockProduct());
         assertEquals(OrderStatus.CANCELED, order.getOrderStatus());
-        verify(workflow, times(1)).lockProduct(4L);
+        verify(productLocks, times(1)).lockProduct(4L);
         verify(workflow, times(1)).saveAudit(any());
     }
 
@@ -294,7 +317,7 @@ class OrderServiceTests {
         assertThrows(
                 BusinessConflictException.class,
                 () ->
-                        service.updateOrderStatus(
+                        fulfillment.updateOrderStatus(
                                 "client@example.com",
                                 10L,
                                 OrderStatus.CANCELED,
@@ -307,7 +330,7 @@ class OrderServiceTests {
         assertEquals(PaymentStatus.REVIEW, order.getPaymentStatus());
         assertTrue(order.isStockDeducted());
         assertEquals(5, product.getStockProduct());
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
         verify(workflow, never()).saveAudit(any());
     }
 
@@ -317,18 +340,18 @@ class OrderServiceTests {
         assertThrows(
                 ApplicationException.class,
                 () ->
-                        service.updateOrderStatus(
+                        fulfillment.updateOrderStatus(
                                 "client@example.com", 10L, OrderStatus.CONFIRMED, "Confirmacion"));
         order.setPaymentStatus(PaymentStatus.PAID);
-        service.updateOrderStatus("client@example.com", 10L, OrderStatus.CONFIRMED, "Confirmacion");
-        service.updateOrderStatus("client@example.com", 10L, OrderStatus.SHIPPED, "Envio");
+        fulfillment.updateOrderStatus("client@example.com", 10L, OrderStatus.CONFIRMED, "Confirmacion");
+        fulfillment.updateOrderStatus("client@example.com", 10L, OrderStatus.SHIPPED, "Envio");
         assertThrows(
                 ApplicationException.class,
                 () -> service.cancelAdminOrder("client@example.com", 10L, "Cancelar"));
         assertThrows(
                 ApplicationException.class,
                 () ->
-                        service.updateOrderStatus(
+                        fulfillment.updateOrderStatus(
                                 "client@example.com", 10L, OrderStatus.PENDING, "Volver"));
     }
 
@@ -336,17 +359,50 @@ class OrderServiceTests {
     void detailPreservesPurchasedNameAndPriceAndListScopesUser() {
         product.setNameProduct("Nombre nuevo");
         product.setPriceProduct(new BigDecimal("200.00"));
-        var detail = service.getMyOrder("client@example.com", 10L);
+        var detail = queries.getMyOrder("client@example.com", 10L);
         assertEquals("Nombre comprado", detail.getItemsOrder().get(0).getProductName());
         assertEquals(new BigDecimal("100.00"), detail.getItemsOrder().get(0).getPriceOrderItem());
         Pageable page = PageRequest.of(0, 10);
-        when(workflow.search(7L, null, null, null, null, null, page))
+        when(orderReads.search(7L, null, null, null, null, null, page))
                 .thenReturn(new PageImpl<>(List.of(order)));
         assertEquals(
-                1, service.getMyOrders("client@example.com", null, null, page).getTotalElements());
-        var admin = service.getAdminOrder(10L);
+                1, queries.getMyOrders("client@example.com", null, null, page).getTotalElements());
+        var admin = queries.getAdminOrder(10L);
         assertEquals(7L, admin.getUserId());
         assertEquals("client@example.com", admin.getUserEmail());
+        verifyNoInteractions(workflow);
+    }
+
+    @Test
+    void operationalQueueIncludesPaymentReviewForSupportButNotForSeller() {
+        Pageable page = PageRequest.of(0, 10);
+        when(orderReads.getOperationalQueue(anyBoolean(), eq(page))).thenReturn(Page.empty(page));
+
+        user.setRoles(Set.of(new Role("SELLER")));
+        queries.getOperationalOrderQueue("client@example.com", page);
+        user.setRoles(Set.of(new Role("SUPPORT")));
+        queries.getOperationalOrderQueue("client@example.com", page);
+
+        verify(orderReads).getOperationalQueue(false, page);
+        verify(orderReads).getOperationalQueue(true, page);
+        verifyNoInteractions(workflow);
+    }
+
+    @Test
+    void returnedShipmentIsVisibleAndCannotAdvanceToDelivered() {
+        user.setRoles(Set.of(new Role("SUPPORT")));
+        order.setDeliveryMethod(DeliveryMethod.SHIPPING);
+        order.setOrderStatus(OrderStatus.SHIPPED);
+        order.setPaymentStatus(PaymentStatus.PAID);
+        when(shipments.isShipmentReturned(10L)).thenReturn(true);
+
+        assertTrue(queries.getAdminOrder(10L).isShipmentReturned());
+        assertThrows(
+                BusinessConflictException.class,
+                () -> fulfillment.updateOrderStatus(
+                        "client@example.com", 10L, OrderStatus.DELIVERED, "Entrega"));
+        assertEquals(OrderStatus.SHIPPED, order.getOrderStatus());
+        verify(workflow, never()).saveAudit(any());
     }
 
     @Test
@@ -357,12 +413,20 @@ class OrderServiceTests {
         digital.setNameProduct("Archivo");
         digital.setPriceProduct(BigDecimal.TEN);
         digital.setDownloadLink("https://example.com/file.zip");
-        when(workflow.lockProduct(4L)).thenReturn(digital);
+        when(productLocks.lockProduct(4L)).thenReturn(digital);
         cart.getItemsCart().get(0).setProductCartItem(digital);
         assertThrows(
                 ApplicationException.class,
                 () -> service.createMyOrder("client@example.com", null));
         cart.getItemsCart().get(0).setAmountCartItem(1);
+        var duplicateLine = new CartItem(2L, cart, digital, 1);
+        cart.getItemsCart().add(duplicateLine);
+        assertThrows(
+                BusinessConflictException.class,
+                () -> service.createMyOrder("client@example.com", null));
+        verify(orders, never()).saveOrder(any());
+        cart.getItemsCart().remove(duplicateLine);
+
         service.createMyOrder("client@example.com", null);
         var saved = org.mockito.ArgumentCaptor.forClass(Order.class);
         verify(orders).saveOrder(saved.capture());
@@ -373,10 +437,6 @@ class OrderServiceTests {
 
     @Test
     void manualStatusChangesCannotInventAPaymentOrRefund() {
-        DigitalDeliveryService deliveries =
-                (DigitalDeliveryService)
-                        org.springframework.test.util.ReflectionTestUtils.getField(
-                                service, "digitalDeliveries");
         assertThrows(
                 BusinessConflictException.class,
                 () ->
@@ -391,13 +451,14 @@ class OrderServiceTests {
                                 PaymentStatus.REFUNDED,
                                 "Reembolso confirmado"));
         assertEquals(PaymentStatus.PENDING, order.getPaymentStatus());
-        verifyNoInteractions(deliveries);
     }
 
     @Test
     void registeredOnlineCheckoutCannotBeOverriddenByManualStatusUpdates() {
-        PaymentDao payments = (PaymentDao) ReflectionTestUtils.getField(service, "payments");
-        when(payments.getCheckoutByOrderId(10L)).thenReturn(Optional.of(new PaymentCheckout()));
+        PaymentCheckout checkout = new PaymentCheckout();
+        checkout.setProviderOrderId("ORDTST123");
+        when(payments.getCheckoutByOrderId(10L)).thenReturn(Optional.of(checkout));
+        assertTrue(queries.getAdminOrder(10L).isPaymentVerificationAvailable());
         assertThrows(
                 BusinessConflictException.class,
                 () ->
@@ -413,14 +474,14 @@ class OrderServiceTests {
     void paymentExpiryUsesTheAlreadyLockedOrderWithoutRefreshingChanges() {
         order.setExpiresAt(java.time.LocalDateTime.now().minusMinutes(1));
         order.setPaymentStatus(PaymentStatus.REVIEW);
-        assertFalse(service.expireReservedOrder(order));
+        assertFalse(expiration.expireReservedOrder(order));
         assertTrue(order.isStockDeducted());
         verify(workflow, never()).lockOrder(any());
         order.setPaymentStatus(PaymentStatus.PENDING);
-        assertTrue(service.expireReservedOrder(order));
+        assertTrue(expiration.expireReservedOrder(order));
         assertEquals(OrderStatus.EXPIRED, order.getOrderStatus());
         assertEquals(7, product.getStockProduct());
-        assertFalse(service.expireReservedOrder(order));
+        assertFalse(expiration.expireReservedOrder(order));
         assertEquals(7, product.getStockProduct());
     }
 
@@ -432,7 +493,7 @@ class OrderServiceTests {
         assertEquals(OrderStatus.DELIVERED, order.getOrderStatus());
         assertEquals(5, product.getStockProduct());
         assertTrue(order.isStockDeducted());
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
         verify(workflow, never()).saveAudit(any());
     }
 
@@ -482,7 +543,7 @@ class OrderServiceTests {
             assertEquals(status, order.getOrderStatus());
         }
         assertEquals(5, product.getStockProduct());
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
     }
 
     @Test
@@ -496,7 +557,7 @@ class OrderServiceTests {
         assertEquals(5, product.getStockProduct());
         assertEquals(1, cart.getItemsCart().size());
         verify(workflow, never()).lockCart(anyLong());
-        verify(workflow, never()).lockProduct(anyLong());
+        verify(productLocks, never()).lockProduct(anyLong());
         verify(orders, never()).saveOrder(any());
         verify(workflow, never()).flush();
         var sequence = inOrder(workflow);

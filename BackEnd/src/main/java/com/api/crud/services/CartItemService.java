@@ -7,8 +7,6 @@ import com.api.crud.models.entity.Cart;
 import com.api.crud.models.entity.CartChangeAudit;
 import com.api.crud.models.entity.CartItem;
 import com.api.crud.models.entity.Product;
-import com.api.crud.models.entity.ProductDigital;
-import com.api.crud.models.entity.ProductPhysical;
 import com.api.crud.models.entity.UserModel;
 import com.api.crud.repositories.CartChangeAuditDao;
 import com.api.crud.repositories.CartDao;
@@ -244,15 +242,11 @@ public class CartItemService {
     }
 
     private void available(Product product, long amount) {
-        if (product instanceof ProductDigital && amount != 1) {
-            throw new BusinessConflictException("Solo se permite una unidad por producto digital");
-        }
+        ProductPurchaseRules.requireAllowedQuantity(product, amount);
         if (!product.isActive()) {
             throw new BusinessConflictException("Producto desactivado");
         }
-        if (amount > 99999999
-                || (product instanceof ProductPhysical physical
-                        && amount > physical.getStockProduct())) {
+        if (amount > 99999999 || !product.hasStockFor(amount)) {
             throw new InsufficientStockException("Cantidad no disponible");
         }
     }

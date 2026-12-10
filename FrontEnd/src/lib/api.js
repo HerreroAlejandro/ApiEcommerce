@@ -2,7 +2,7 @@ import { createHttpClient } from './http';
 import { getToken, invalidateSession } from './session';
 
 export const request = createHttpClient({
-  baseUrl: import.meta.env.VITE_API_URL || 'http://localhost:8080',
+  baseUrl: import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '/api' : 'http://localhost:8080'),
   getToken,
   onUnauthorized: invalidateSession,
 });
@@ -152,6 +152,12 @@ export const api = {
     request(`/admin/chargebacks/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
   addChargebackNote: (id, reason) =>
     request(`/admin/chargebacks/${encodeURIComponent(id)}/notes`, { method: 'POST', body: { reason } }),
+  replacementShipments: (id, admin, signal) =>
+    request(`${admin ? '/admin' : ''}/orders/${encodeURIComponent(id)}/replacement-shipments`, { signal }),
+  createReplacementShipment: (id, body) =>
+    request(`/admin/orders/${encodeURIComponent(id)}/replacement-shipments`, { method: 'POST', body }),
+  updateReplacementShipment: (id, shipmentId, status) =>
+    request(`/admin/orders/${encodeURIComponent(id)}/replacement-shipments/${shipmentId}/${status}`, { method: 'PATCH' }),
   adminPhysicalReturns: (status = '', page = 0, size = 20, signal) =>
     request(`/admin/physical-returns?${query({ status, page, size })}`, { signal }),
   adminPhysicalReturn: (orderId, signal) =>
@@ -196,22 +202,23 @@ export const api = {
   createStoreSale: (body) => request('/admin/store-sales', { method: 'POST', body }),
   refundStoreSale: (orderId, reason) =>
     request(`/admin/store-sales/${encodeURIComponent(orderId)}/refund`, { method: 'POST', body: { reason } }),
-  resetMyPassword: (body) => request('/users/changePassword', { method: 'PATCH', body }),
-  deactivateMyAccount: () => request('/users/deactivate', { method: 'PATCH' }),
+  resetMyPassword: (body) => request('/users/changePassword', { responseType: 'text', method: 'PATCH', body }),
+  deactivateMyAccount: () => request('/users/deactivate', { responseType: 'text', method: 'PATCH' }),
   requestAccountRecovery: (email) =>
-    request('/users/account-recovery', { method: 'POST', body: { email }, auth: false }),
+    request('/users/account-recovery', { responseType: 'text', method: 'POST', body: { email }, auth: false }),
   activateAccountRecovery: (token) =>
-    request(`/users/account-recovery/activate?${query({ token })}`, { method: 'PATCH', auth: false }),
+    request(`/users/account-recovery/activate?${query({ token })}`, { responseType: 'text', method: 'PATCH', auth: false }),
   login: (body) => request('/users/login', { method: 'POST', body, auth: false, responseType: 'text' }),
-  register: (body) => request('/users/register', { method: 'POST', body, auth: false }),
+  register: (body) => request('/users/register', { responseType: 'text', method: 'POST', body, auth: false }),
   verifyEmail: (token) =>
-    request('/users/email-verification/confirm', { method: 'POST', body: { token }, auth: false }),
+    request('/users/email-verification/confirm', { responseType: 'text', method: 'POST', body: { token }, auth: false }),
   resendVerification: (email) =>
-    request('/users/email-verification/resend', { method: 'POST', body: { email }, auth: false }),
+    request('/users/email-verification/resend', { responseType: 'text', method: 'POST', body: { email }, auth: false }),
   recoverPassword: (email) =>
-    request('/users/password-recovery', { method: 'POST', body: { email }, auth: false }),
+    request('/users/password-recovery', { responseType: 'text', method: 'POST', body: { email }, auth: false }),
   resetPassword: (token, body) =>
     request(`/users/password-recovery/reset?${query({ token })}`, {
+      responseType: 'text',
       method: 'PATCH',
       body,
       auth: false,

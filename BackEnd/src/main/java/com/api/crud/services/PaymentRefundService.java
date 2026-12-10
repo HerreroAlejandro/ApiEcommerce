@@ -22,16 +22,19 @@ public class PaymentRefundService {
     private static final Logger log = LoggerFactory.getLogger(PaymentRefundService.class);
 
     private final PaymentRefundPersistence persistence;
-    private final MercadoPagoClient client;
+    private final PaymentOrderReader paymentOrders;
     private final PaymentConfirmationService confirmations;
+    private final RefundDispatcher dispatcher;
 
     public PaymentRefundService(
             PaymentRefundPersistence persistence,
-            MercadoPagoClient client,
-            PaymentConfirmationService confirmations) {
+            PaymentOrderReader paymentOrders,
+            PaymentConfirmationService confirmations,
+            RefundDispatcher dispatcher) {
         this.persistence = persistence;
-        this.client = client;
+        this.paymentOrders = paymentOrders;
         this.confirmations = confirmations;
+        this.dispatcher = dispatcher;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -60,14 +63,14 @@ public class PaymentRefundService {
     public PaymentRefundResponseDTO retry(
             String email, Long paymentId, String previousAttemptId, String reason) {
         String providerOrderId = persistence.getProviderOrderId(email, paymentId);
-        synchronize(providerOrderId);
-        String refundId = persistence.prepareRetry(email, paymentId, previousAttemptId, reason);
+        PaymentOrderReader.VerifiedOrder remote = synchronize(providerOrderId);
+        String refundId = persistence.prepareRetry(email, paymentId, previousAttemptId, reason, remote);
         return dispatchAndRead(email, paymentId, providerOrderId, refundId);
     }
 
     private PaymentRefundResponseDTO dispatchAndRead(
             String email, Long paymentId, String providerOrderId, String refundId) {
-        persistence.dispatch(email, refundId);
+        dispatcher.dispatch(email, refundId);
         try {
             synchronize(providerOrderId);
         } catch (ExternalServiceException exception) {
@@ -77,9 +80,11 @@ public class PaymentRefundService {
         return persistence.getRefundById(email, paymentId, refundId);
     }
 
-    private void synchronize(String providerOrderId) {
-        if (confirmations.applyOrder(client.getOrder(providerOrderId)) == null)
+    private PaymentOrderReader.VerifiedOrder synchronize(String providerOrderId) {
+        PaymentOrderReader.VerifiedOrder remote = paymentOrders.getOrder(providerOrderId);
+        if (confirmations.applyOrder(remote) == null)
             throw new ResourceNotFoundException("El pago no pertenece a una compra de esta API");
+        return remote;
     }
 
     @Transactional(readOnly = true)
