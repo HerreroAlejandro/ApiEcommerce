@@ -35,15 +35,21 @@ public class ProductDigital extends Product {
             String description,
             String imageUrl,
             String category,
-            ProductType type,
             String downloadLink,
             String license) {
-        super(nameProduct, priceProduct, description, imageUrl, category, type);
+        super(nameProduct, priceProduct, description, imageUrl, category, ProductType.DIGITAL);
         this.downloadLink = downloadLink;
         this.license = license;
     }
 
-    public ProductDigital() {}
+    public ProductDigital() {
+        super(ProductType.DIGITAL);
+    }
+
+    @Override
+    public boolean requiresDigitalDownload() {
+        return true;
+    }
 
     @Override
     public boolean allowsMultipleUnitsPerPurchase() {

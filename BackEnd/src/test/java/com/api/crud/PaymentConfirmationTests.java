@@ -36,7 +36,7 @@ class PaymentConfirmationTests {
     private ProductLockDao productLocks;
     private OrderService orders;
     private OrderExpirationService expiration;
-    private DigitalDeliveryService deliveries;
+    private DigitalOrderAccessService deliveries;
     private PaymentConfirmationService service;
     private Order order;
     private PaymentCheckout checkout;
@@ -65,7 +65,7 @@ class PaymentConfirmationTests {
         productLocks = mock(ProductLockDao.class);
         orders = mock(OrderService.class);
         expiration = mock(OrderExpirationService.class);
-        deliveries = mock(DigitalDeliveryService.class);
+        deliveries = mock(DigitalOrderAccessService.class);
         service =
                 new PaymentConfirmationService(
                         payments,
@@ -434,7 +434,6 @@ class PaymentConfirmationTests {
                         client,
                         mock(MercadoPagoWebhookVerifier.class),
                         payments,
-                        mock(OrderDao.class),
                         users,
                         new ModelMapperConfig().modelMapper(),
                         mock(ChargebackService.class), mock(LatePaymentService.class));
@@ -535,6 +534,15 @@ class PaymentConfirmationTests {
         assertFalse(order.isStockDeducted());
 
         product.setStockProduct(1);
+        var digital = new OrderItem(order, new ProductDigital(), 1, BigDecimal.TEN);
+        order.setItemsOrder(List.of(order.getItemsOrder().get(0), digital));
+        clearInvocations(productLocks);
+        assertThrows(BusinessConflictException.class,
+                () -> latePayments.continueLateApproval(remoteOrder, stored.getId(), 7L, "Continuar"));
+        verifyNoInteractions(productLocks);
+        assertEquals(1, product.getStockProduct());
+
+        digital.setDigitalDownloadLink("https://example.com/purchased.zip");
         latePayments.continueLateApproval(remoteOrder, stored.getId(), 7L, "Continuar");
 
         assertEquals(OrderStatus.PENDING, order.getOrderStatus());

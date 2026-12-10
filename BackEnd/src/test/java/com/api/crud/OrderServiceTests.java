@@ -9,7 +9,9 @@ import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
 import com.api.crud.models.enums.*;
 import com.api.crud.repositories.*;
+import com.api.crud.services.DigitalProductOrderPreparation;
 import com.api.crud.services.InventoryService;
+import com.api.crud.services.PhysicalProductOrderPreparation;
 import com.api.crud.services.OrderExpirationService;
 import com.api.crud.services.OrderFulfillmentService;
 import com.api.crud.services.OrderQueryService;
@@ -40,6 +42,7 @@ class OrderServiceTests {
     private OrderExpirationService expiration;
 
     private OrderDao orders;
+    private OrderLookupDao orderLookup;
 
     private UserDao users;
 
@@ -89,6 +92,7 @@ class OrderServiceTests {
     @BeforeEach
     void setUp() {
         orders = mock(OrderDao.class);
+        orderLookup = mock(OrderLookupDao.class);
         users = mock(UserDao.class);
         workflow = mock(OrderWorkflowDao.class);
         productLocks = mock(ProductLockDao.class);
@@ -96,18 +100,21 @@ class OrderServiceTests {
         payments = mock(PaymentDao.class);
         shipments = mock(OrderShipmentStatusDao.class);
         var mapper = new ModelMapperConfig().modelMapper();
-        queries = new OrderQueryService(orders, users, orderReads, shipments, payments, mapper);
+        queries = new OrderQueryService(orderLookup, users, orderReads, shipments, payments, mapper);
         var shipping = shippingService();
         var inventory = new InventoryService(productLocks);
         expiration = new OrderExpirationService(workflow, inventory);
         service =
                 new OrderService(
                         orders,
+                        orderLookup,
                         users,
                         workflow,
                         mapper,
                         shipping,
-                        inventory);
+                        inventory,
+                        List.of(new PhysicalProductOrderPreparation(inventory),
+                                new DigitalProductOrderPreparation()));
         fulfillment = new OrderFulfillmentService(users, workflow, shipments, shipping, service);
         user = new UserModel();
         user.setId(7L);
@@ -142,7 +149,7 @@ class OrderServiceTests {
         tracking.setCarrier("Carrier");
         tracking.setTrackingNumber("TRACK123");
         order.setShipmentTracking(tracking);
-        when(orders.getOrderById(10L)).thenReturn(Optional.of(order));
+        when(orderLookup.getOrderById(10L)).thenReturn(Optional.of(order));
         when(workflow.lockOrder(10L)).thenReturn(order);
         doAnswer(
                         call -> {
@@ -209,6 +216,15 @@ class OrderServiceTests {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void rejectsDuplicateProductPreparations() {
+        var digital = new DigitalProductOrderPreparation();
+        assertThrows(IllegalStateException.class,
+                () -> new OrderService(
+                        orders, orderLookup, users, workflow, new ModelMapperConfig().modelMapper(),
+                        shippingService(), new InventoryService(productLocks), List.of(digital, digital)));
     }
 
     @Test

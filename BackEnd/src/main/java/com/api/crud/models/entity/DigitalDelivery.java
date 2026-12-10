@@ -77,4 +77,13 @@ public class DigitalDelivery {
     @Getter
     @Setter
     private LocalDateTime tokenExpiresAt;
+
+    public int effectiveDownloadLimit() {
+        return downloadLimit == null ? 2 : downloadLimit;
+    }
+
+    public void invalidateToken() {
+        tokenHash = null;
+        tokenExpiresAt = null;
+    }
 }

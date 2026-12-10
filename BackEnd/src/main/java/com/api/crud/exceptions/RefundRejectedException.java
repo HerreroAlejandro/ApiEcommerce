@@ -4,10 +4,16 @@ package com.api.crud.exceptions;
 public class RefundRejectedException extends ExternalServiceException {
 
     private final String providerCode;
+    private final String description;
 
-    public RefundRejectedException(String providerCode) {
+    public RefundRejectedException(String providerCode, String description) {
         super("Mercado Pago rechazo la solicitud de reembolso");
         this.providerCode = providerCode;
+        this.description = description;
+    }
+
+    public String getDescription() {
+        return description;
     }
 
     public String getProviderCode() {

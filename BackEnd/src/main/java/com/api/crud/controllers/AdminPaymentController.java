@@ -9,6 +9,7 @@ import com.api.crud.DTO.PaymentRefundRetryRequestDTO;
 import com.api.crud.DTO.PaymentResponseDTO;
 import com.api.crud.models.enums.PaymentRefundStatus;
 import com.api.crud.services.PaymentRefundService;
+import com.api.crud.services.PaymentQueryService;
 import com.api.crud.services.PaymentService;
 
 import jakarta.validation.Valid;
@@ -32,11 +33,14 @@ import java.util.UUID;
 public class AdminPaymentController {
 
     private final PaymentService payments;
+    private final PaymentQueryService queries;
 
     private final PaymentRefundService refunds;
 
-    public AdminPaymentController(PaymentService payments, PaymentRefundService refunds) {
+    public AdminPaymentController(
+            PaymentService payments, PaymentQueryService queries, PaymentRefundService refunds) {
         this.payments = payments;
+        this.queries = queries;
         this.refunds = refunds;
     }
 
@@ -135,7 +139,7 @@ public class AdminPaymentController {
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         return ResponseEntity.ok(
-                payments.getReviewPayments(authentication.getName(), PageRequest.of(page, size)));
+                queries.getReviewPayments(authentication.getName(), PageRequest.of(page, size)));
     }
 
     @PostMapping("/payments/{paymentId}/late-approval/continue")
@@ -159,7 +163,7 @@ public class AdminPaymentController {
     @GetMapping("/orders/{orderId}/payments")
     public ResponseEntity<List<PaymentResponseDTO>> getPayments(
             Authentication authentication, @PathVariable @Positive Long orderId) {
-        return ResponseEntity.ok(payments.getAdminPayments(authentication.getName(), orderId));
+        return ResponseEntity.ok(queries.getAdminPayments(authentication.getName(), orderId));
     }
 
     // ADMIN pide consultar nuevamente una operación al proveedor.

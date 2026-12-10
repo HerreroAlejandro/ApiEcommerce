@@ -6,7 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.api.crud.controllers.AdminCartItemController;
 import com.api.crud.exceptions.*;
-import com.api.crud.services.CartItemService;
+import com.api.crud.services.AdminCartService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,7 +18,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class AdminCartItemControllerTests {
 
-    private CartItemService service;
+    private AdminCartService service;
 
     private MockMvc mvc;
 
@@ -27,7 +27,7 @@ class AdminCartItemControllerTests {
 
     @BeforeEach
     void setUp() {
-        service = mock(CartItemService.class);
+        service = mock(AdminCartService.class);
         mvc =
                 MockMvcBuilders.standaloneSetup(new AdminCartItemController(service))
                         .setControllerAdvice(new GlobalExceptionHandler())

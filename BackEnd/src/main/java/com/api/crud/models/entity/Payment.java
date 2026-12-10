@@ -1,6 +1,7 @@
 package com.api.crud.models.entity;
 
 import com.api.crud.models.enums.PaymentReviewReason;
+import com.api.crud.models.enums.ProviderPaymentState;
 
 import jakarta.persistence.*;
 
@@ -110,4 +111,8 @@ public class Payment {
     @Getter
     @Setter
     private Instant verifiedAt;
+
+    public ProviderPaymentState providerState() {
+        return ProviderPaymentState.fromStored(providerStatus, providerStatusDetail);
+    }
 }

@@ -7,12 +7,13 @@ import com.api.crud.config.ModelMapperConfig;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
 import com.api.crud.repositories.*;
+import com.api.crud.services.AdminCartService;
+import com.api.crud.services.CartItemOperations;
 import com.api.crud.services.CartItemService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.Optional;
 class CartItemServiceTests {
 
     private CartItemService service;
+    private AdminCartService admin;
 
     private CartItemDao items;
 
@@ -28,7 +30,7 @@ class CartItemServiceTests {
 
     private UserDao users;
 
-    private ProductDao products;
+    private ProductLookupDao products;
 
     private CartItem item;
 
@@ -36,18 +38,14 @@ class CartItemServiceTests {
 
     @BeforeEach
     void setUp() {
-        service = new CartItemService();
-        ReflectionTestUtils.setField(service, "modelMapper", new ModelMapperConfig().modelMapper());
         items = mock(CartItemDao.class);
         carts = mock(CartDao.class);
         users = mock(UserDao.class);
-        products = mock(ProductDao.class);
+        products = mock(ProductLookupDao.class);
         audits = mock(CartChangeAuditDao.class);
-        ReflectionTestUtils.setField(service, "cartChangeAuditDao", audits);
-        ReflectionTestUtils.setField(service, "cartItemDao", items);
-        ReflectionTestUtils.setField(service, "cartDao", carts);
-        ReflectionTestUtils.setField(service, "userDao", users);
-        ReflectionTestUtils.setField(service, "productDao", products);
+        var operations = new CartItemOperations(items, products);
+        service = new CartItemService(items, carts, users, operations);
+        admin = new AdminCartService(items, carts, users, new ModelMapperConfig().modelMapper(), audits, operations);
         UserModel user = new UserModel();
         user.setId(7L);
         Cart cart = new Cart();
@@ -71,7 +69,7 @@ class CartItemServiceTests {
     @Test
     void disablingPreservesItemsAndRecordsAudit() {
         when(carts.getCartById(12L)).thenReturn(Optional.of(item.getCart()));
-        service.changeAdminCartState("client@example.com", 12L, false, "Revision");
+        admin.changeAdminCartState("client@example.com", 12L, false, "Revision");
         assertFalse(item.getCart().isActive());
         assertEquals(1, item.getCart().getItemsCart().size());
         var capture = ArgumentCaptor.forClass(CartChangeAudit.class);
@@ -80,14 +78,14 @@ class CartItemServiceTests {
         assertThrows(
                 ApplicationException.class,
                 () -> service.increaseMyItemAmount("client@example.com", 1L, 1));
-        service.changeAdminCartState("client@example.com", 12L, true, "Revision finalizada");
+        admin.changeAdminCartState("client@example.com", 12L, true, "Revision finalizada");
         assertTrue(item.getCart().isActive());
     }
 
     @Test
     void extremeDeletionAuditsCartAndItemsBeforeDeleting() {
         when(carts.getCartById(12L)).thenReturn(Optional.of(item.getCart()));
-        service.deleteAdminCart("client@example.com", 12L, "Caso extremo");
+        admin.deleteAdminCart("client@example.com", 12L, "Caso extremo");
         var ordered = inOrder(audits, carts);
         ordered.verify(carts).getCartById(12L);
         ordered.verify(audits, times(2)).save(any(CartChangeAudit.class));
@@ -99,7 +97,7 @@ class CartItemServiceTests {
         UserModel actor = new UserModel();
         actor.setId(99L);
         when(users.getUserByEmail("admin@example.com")).thenReturn(Optional.of(actor));
-        service.updateAdminItemAmount("admin@example.com", 1L, 4, "Asistencia");
+        admin.updateAdminItemAmount("admin@example.com", 1L, 4, "Asistencia");
         var capture = ArgumentCaptor.forClass(CartChangeAudit.class);
         verify(audits).save(capture.capture());
         CartChangeAudit record = capture.getValue();
@@ -116,14 +114,14 @@ class CartItemServiceTests {
     void adminRejectsInvalidReasonOrStockWithoutRecordingChange() {
         assertThrows(
                 ApplicationException.class,
-                () -> service.updateAdminItemAmount("client@example.com", 1L, 3, " "));
+                () -> admin.updateAdminItemAmount("client@example.com", 1L, 3, " "));
         assertEquals(
                 409,
                 ExceptionProblems.status(
                                 assertThrows(
                                         ApplicationException.class,
                                         () ->
-                                                service.increaseAdminItemAmount(
+                                                admin.increaseAdminItemAmount(
                                                         "client@example.com", 1L, 4, "Asistencia")))
                         .value());
         assertEquals(2, item.getAmountCartItem());
@@ -133,11 +131,11 @@ class CartItemServiceTests {
     @Test
     void adminCanRemoveInactiveProductAndClearCartWithAudit() {
         item.getProductCartItem().setActive(false);
-        service.removeAdminItem("client@example.com", 1L, "Producto retirado");
+        admin.removeAdminItem("client@example.com", 1L, "Producto retirado");
         verify(items).removeCartItem(1L);
         verify(audits).save(any(CartChangeAudit.class));
         when(carts.getCartById(12L)).thenReturn(Optional.of(item.getCart()));
-        service.clearAdminCart("client@example.com", 12L, "Reiniciar carrito");
+        admin.clearAdminCart("client@example.com", 12L, "Reiniciar carrito");
         verify(audits, times(2)).save(any(CartChangeAudit.class));
         assertTrue(item.getCart().getItemsCart().isEmpty());
     }
@@ -146,7 +144,7 @@ class CartItemServiceTests {
     void adminAddReusesCartAndAuditsCombinedQuantity() {
         when(users.getUserById(7L)).thenReturn(Optional.of(item.getCart().getUserCart()));
         when(items.getByCartAndProductId(12L, 4L)).thenReturn(Optional.of(item));
-        service.addAdminItem("client@example.com", 7L, 4L, 1, "Asistencia");
+        admin.addAdminItem("client@example.com", 7L, 4L, 1, "Asistencia");
         assertEquals(3, item.getAmountCartItem());
         var capture = ArgumentCaptor.forClass(CartChangeAudit.class);
         verify(audits).save(capture.capture());
@@ -163,28 +161,28 @@ class CartItemServiceTests {
                 ExceptionProblems.status(
                                 assertThrows(
                                         ApplicationException.class,
-                                        () -> service.getItemsByCartId(12L)))
+                                        () -> admin.getItemsByCartId(12L)))
                         .value());
         when(carts.getCartById(12L)).thenReturn(Optional.of(item.getCart()));
         when(items.getItemsByCartId(12L)).thenReturn(List.of());
-        assertTrue(service.getItemsByCartId(12L).isEmpty());
+        assertTrue(admin.getItemsByCartId(12L).isEmpty());
         when(items.getItemsByCartId(12L)).thenReturn(List.of(item));
-        var summary = service.getItemsByCartId(12L).get(0);
+        var summary = admin.getItemsByCartId(12L).get(0);
         assertEquals(new BigDecimal("300.00"), summary.getSubtotal());
         assertEquals(2, summary.getAmountCartItem());
     }
 
     @Test
     void adminDetailIncludesStockOnlyForPhysicalProducts() {
-        var detail = service.getCartItemById(1L).orElseThrow();
+        var detail = admin.getCartItemById(1L).orElseThrow();
         assertEquals(12L, detail.getCartId());
         assertEquals(5, detail.getStockProduct());
         ProductDigital digital = new ProductDigital();
         digital.setPriceProduct(new BigDecimal("20.00"));
         item.setProductCartItem(digital);
-        assertNull(service.getCartItemById(1L).orElseThrow().getStockProduct());
+        assertNull(admin.getCartItemById(1L).orElseThrow().getStockProduct());
         when(items.getCartItemById(1L)).thenReturn(Optional.empty());
-        assertTrue(service.getCartItemById(1L).isEmpty());
+        assertTrue(admin.getCartItemById(1L).isEmpty());
     }
 
     @Test
@@ -268,7 +266,7 @@ class CartItemServiceTests {
                 () -> service.increaseMyItemAmount("client@example.com", 1L, 1));
         assertThrows(
                 ApplicationException.class,
-                () -> service.updateAdminItemAmount("client@example.com", 1L, 2, "Revision"));
+                () -> admin.updateAdminItemAmount("client@example.com", 1L, 2, "Revision"));
         assertEquals(1, item.getAmountCartItem());
     }
 }

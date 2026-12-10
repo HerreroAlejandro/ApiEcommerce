@@ -31,7 +31,7 @@ public class RefundDispatcher {
         } catch (RefundRejectedException rejection) {
             PaymentOrderReader.VerifiedOrder remote = paymentOrders.getOrder(request.providerOrderId());
             persistence.recordRejection(
-                    refundId, request.attemptId(), rejection.getProviderCode(), remote);
+                    refundId, request.attemptId(), rejection, remote);
             return;
         }
         persistence.recordAcceptance(refundId, request.attemptId(), receipt);

@@ -24,7 +24,9 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
@@ -36,43 +38,29 @@ public class AdminProductService {
     private final ProductCategoryDao productCategoryDao;
     private final ModelMapper modelMapper;
     private final InventoryService inventory;
+    private final Map<ProductType, ProductCreation> productCreations;
 
     public AdminProductService(
             ProductDao productDao,
             ProductCategoryDao productCategoryDao,
             ModelMapper modelMapper,
-            InventoryService inventory) {
+            InventoryService inventory,
+            List<ProductCreation> productCreations) {
         this.productDao = productDao;
         this.productCategoryDao = productCategoryDao;
         this.modelMapper = modelMapper;
         this.inventory = inventory;
+        this.productCreations = productCreations.stream()
+                .collect(Collectors.toUnmodifiableMap(ProductCreation::type, Function.identity()));
     }
 
     public void saveProduct(ProductSaveDTO productSaveDTO) {
         String categoryName = resolveActiveCategory(productSaveDTO.getCategory(), null);
-        Product product;
-        switch (productSaveDTO.getType()) {
-            case DIGITAL:
-                if (!StringUtils.hasText(productSaveDTO.getDownloadLink())) {
-                    throw new InvalidRequestException("Digital product must have a download link");
-                }
-                if (productSaveDTO.getStockProduct() != null) {
-                    throw new InvalidRequestException("Digital product cannot have stock");
-                }
-                product = modelMapper.map(productSaveDTO, ProductDigital.class);
-                break;
-            case PHYSICAL:
-                if (StringUtils.hasText(productSaveDTO.getDownloadLink())
-                        || StringUtils.hasText(productSaveDTO.getLicense())) {
-                    throw new InvalidRequestException(
-                            "Physical product cannot have digital product fields");
-                }
-                product = modelMapper.map(productSaveDTO, ProductPhysical.class);
-                break;
-            default:
-                throw new InvalidRequestException(
-                        "Invalid product type: " + productSaveDTO.getType());
+        ProductCreation creation = productCreations.get(productSaveDTO.getType());
+        if (creation == null) {
+            throw new InvalidRequestException("Invalid product type: " + productSaveDTO.getType());
         }
+        Product product = creation.create(productSaveDTO);
         product.setCategory(categoryName);
         product.setActive(true);
         productDao.saveProduct(product);

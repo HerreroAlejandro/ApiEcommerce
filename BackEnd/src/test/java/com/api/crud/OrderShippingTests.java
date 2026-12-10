@@ -35,6 +35,7 @@ class OrderShippingTests {
     private OrderFulfillmentService fulfillment;
     private OrderQueryService queries;
     private OrderDao orders;
+    private OrderLookupDao orderLookup;
     private OrderWorkflowDao workflow;
     private ProductLockDao productLocks;
     private ProductPhysical physical;
@@ -53,20 +54,25 @@ class OrderShippingTests {
         shipping = new OrderShippingService(mapper, VALIDATORS.getValidator());
         ReflectionTestUtils.setField(shipping, "flatRate", "50.00");
         orders = mock(OrderDao.class);
+        orderLookup = mock(OrderLookupDao.class);
         workflow = mock(OrderWorkflowDao.class);
         productLocks = mock(ProductLockDao.class);
         UserDao users = mock(UserDao.class);
         var shipments = mock(OrderShipmentStatusDao.class);
         queries = new OrderQueryService(
-                orders, users, mock(OrderQueryDao.class), shipments, mock(PaymentDao.class), mapper);
+                orderLookup, users, mock(OrderQueryDao.class), shipments, mock(PaymentDao.class), mapper);
+        var orderInventory = new InventoryService(productLocks);
         service =
                 new OrderService(
                         orders,
+                        orderLookup,
                         users,
                         workflow,
                         mapper,
                         shipping,
-                        new InventoryService(productLocks));
+                        orderInventory,
+                        List.of(new PhysicalProductOrderPreparation(orderInventory),
+                                new DigitalProductOrderPreparation()));
         fulfillment = new OrderFulfillmentService(users, workflow, shipments, shipping, service);
         user = new UserModel();
         user.setId(7L);
@@ -88,7 +94,7 @@ class OrderShippingTests {
                             Order order = call.getArgument(0);
                             order.setIdOrder(10L);
                             when(workflow.lockOrder(10L)).thenReturn(order);
-                            when(orders.getOrderById(10L)).thenReturn(Optional.of(order));
+                            when(orderLookup.getOrderById(10L)).thenReturn(Optional.of(order));
                             return null;
                         })
                 .when(orders)

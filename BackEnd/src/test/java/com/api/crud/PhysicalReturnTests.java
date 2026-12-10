@@ -84,7 +84,7 @@ class PhysicalReturnTests {
                         VALIDATORS.getValidator(),
                         new InventoryService(productLocks),
                         replacements);
-        replacementService = new ReplacementShipmentService(replacements, returns, mock(OrderDao.class),
+        replacementService = new ReplacementShipmentService(replacements, returns, mock(OrderLookupDao.class),
                 workflow, users, new InventoryService(productLocks));
     }
 

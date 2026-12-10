@@ -19,7 +19,6 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -35,6 +34,7 @@ class DigitalDeliveryServiceTests {
     private UserDao users;
     private DigitalFileGateway files;
     private DigitalDeliveryService service;
+    private DigitalOrderAccessService access;
     private DigitalDeliveryCompletionService completion;
     private Order order;
     private OrderItem item;
@@ -47,7 +47,7 @@ class DigitalDeliveryServiceTests {
         workflow = mock(OrderWorkflowDao.class);
         users = mock(UserDao.class);
         files = mock(DigitalFileGateway.class);
-        OrderDao orders = mock(OrderDao.class);
+        OrderLookupDao orders = mock(OrderLookupDao.class);
         var deliveryWorkflow = new DigitalDeliveryWorkflow(deliveries, workflow, users);
         completion = new DigitalDeliveryCompletionService(deliveries, deliveryWorkflow);
         service =
@@ -57,7 +57,7 @@ class DigitalDeliveryServiceTests {
                         deliveryWorkflow,
                         new ModelMapperConfig().modelMapper(),
                         files);
-        ReflectionTestUtils.setField(service, "events", mock(ApplicationEventPublisher.class));
+        access = new DigitalOrderAccessService(deliveries, deliveryWorkflow, mock(ApplicationEventPublisher.class));
         buyer = new UserModel();
         buyer.setId(7L);
         buyer.setRoles(Set.of(new Role("CLIENT")));
@@ -90,10 +90,10 @@ class DigitalDeliveryServiceTests {
 
     @Test
     void enablingUsesPurchasedSourceAndIsIdempotent() {
-        service.enablePaidOrder(order);
+        access.enablePaidOrder(order);
         verify(deliveries, never()).save(any());
         when(deliveries.getByOrderId(10L)).thenReturn(List.of());
-        service.enablePaidOrder(order);
+        access.enablePaidOrder(order);
         ArgumentCaptor<DigitalDelivery> saved = ArgumentCaptor.forClass(DigitalDelivery.class);
         verify(deliveries).save(saved.capture());
         assertEquals(item.getDigitalDownloadLink(), saved.getValue().getSourceUrl());
@@ -103,7 +103,7 @@ class DigitalDeliveryServiceTests {
     @Test
     void pendingPaymentDoesNotGrantAccess() {
         order.setPaymentStatus(PaymentStatus.PENDING);
-        assertThrows(BusinessConflictException.class, () -> service.enablePaidOrder(order));
+        assertThrows(BusinessConflictException.class, () -> access.enablePaidOrder(order));
         assertThrows(
                 BusinessConflictException.class,
                 () -> service.issueToken("buyer@example.com", 20L));
@@ -305,7 +305,7 @@ class DigitalDeliveryServiceTests {
     void refundRevokesUnusedAndUsedDeliveriesAndInvalidatesTokens() {
         service.issueToken("buyer@example.com", 20L);
         order.setPaymentStatus(PaymentStatus.REFUNDED);
-        service.revokeOrder(order);
+        access.revokeOrder(order);
         assertEquals(DigitalDeliveryStatus.REVOKED, delivery.getStatus());
         assertNotNull(delivery.getRevokedAt());
         assertNull(delivery.getTokenHash());
@@ -392,7 +392,7 @@ class DigitalDeliveryServiceTests {
         other.setStatus(DigitalDeliveryStatus.AVAILABLE);
         other.setTokenHash("existing");
         when(deliveries.getByOrderId(10L)).thenReturn(List.of(delivery, other));
-        service.revokeItems(order, Set.of(12L));
+        access.revokeItems(order, Set.of(12L));
         assertEquals(DigitalDeliveryStatus.REVOKED, other.getStatus());
         assertNull(other.getTokenHash());
         assertEquals(DigitalDeliveryStatus.AVAILABLE, delivery.getStatus());
@@ -404,30 +404,30 @@ class DigitalDeliveryServiceTests {
     void wonChargebackRestoresOnlyUnrefundedAccessWithoutGrantingAnotherDownload() {
         delivery.setStatus(DigitalDeliveryStatus.REVOKED);
         delivery.setTokenHash("old-token");
-        service.restorePaidOrderAccess(order);
+        access.restorePaidOrderAccess(order);
         assertEquals(DigitalDeliveryStatus.AVAILABLE, delivery.getStatus());
         assertNull(delivery.getTokenHash());
         delivery.setStatus(DigitalDeliveryStatus.REVOKED);
         delivery.setAttemptCount(1);
-        service.restorePaidOrderAccess(order);
+        access.restorePaidOrderAccess(order);
         assertEquals(DigitalDeliveryStatus.AVAILABLE, delivery.getStatus());
         assertEquals(1, delivery.getAttemptCount());
         delivery.setStatus(DigitalDeliveryStatus.REVOKED);
         item.setRefundRequestedQuantity(1);
-        service.restorePaidOrderAccess(order);
+        access.restorePaidOrderAccess(order);
         assertEquals(DigitalDeliveryStatus.REVOKED, delivery.getStatus());
         order.setOrderStatus(OrderStatus.CANCELED);
-        assertThrows(BusinessConflictException.class, () -> service.restorePaidOrderAccess(order));
+        assertThrows(BusinessConflictException.class, () -> access.restorePaidOrderAccess(order));
     }
 
     @Test
     void recoveryCreatesMissingEntitlementsOnlyForUnrefundedItems() {
         when(deliveries.getByOrderId(10L)).thenReturn(List.of());
         item.setRefundRequestedQuantity(1);
-        service.restorePaidOrderAccess(order);
+        access.restorePaidOrderAccess(order);
         verify(deliveries, never()).save(any());
         item.setRefundRequestedQuantity(0);
-        service.restorePaidOrderAccess(order);
+        access.restorePaidOrderAccess(order);
         verify(deliveries).save(any());
     }
 }

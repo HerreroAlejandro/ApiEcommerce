@@ -24,7 +24,7 @@ class ChargebackTests {
     private PaymentRefundDao refunds;
     private OrderWorkflowDao workflow;
     private OrderService orders;
-    private DigitalDeliveryService deliveries;
+    private DigitalOrderAccessService deliveries;
     private ChargebackLifecycle lifecycle;
     private ChargebackPersistence persistence;
     private Payment payment;
@@ -39,7 +39,7 @@ class ChargebackTests {
         refunds = mock(PaymentRefundDao.class);
         workflow = mock(OrderWorkflowDao.class);
         orders = mock(OrderService.class);
-        deliveries = mock(DigitalDeliveryService.class);
+        deliveries = mock(DigitalOrderAccessService.class);
         lifecycle = new ChargebackLifecycle(cases, refunds, workflow, orders, deliveries);
         UserDao users = mock(UserDao.class);
         admin = new UserModel();

@@ -7,28 +7,10 @@ import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
 
-public interface ProductDao {
+public interface ProductDao extends ProductLookupDao {
 
     void saveProduct(Product product);
-
-    List<Product> showProducts(
-            String name,
-            String category,
-            ProductType type,
-            BigDecimal minPrice,
-            BigDecimal maxPrice,
-            Boolean inStock,
-            Pageable pageable);
-
-    long countProducts(
-            String name,
-            String category,
-            ProductType type,
-            BigDecimal minPrice,
-            BigDecimal maxPrice,
-            Boolean inStock);
 
     List<Product> adminShowProducts(
             String name,
@@ -48,8 +30,6 @@ public interface ProductDao {
             BigDecimal maxPrice,
             Boolean active,
             Boolean inStock);
-
-    Optional<Product> getProductById(Long idProduct);
 
     boolean hasProductReferences(Long idProduct);
 

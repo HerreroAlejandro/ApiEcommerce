@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeMap;
 
 @Service
 @Transactional(propagation = Propagation.MANDATORY)
@@ -45,6 +46,32 @@ public class InventoryService {
     public void reserveLockedProduct(ProductPhysical product, int quantity) {
         requireAvailableStock(product, quantity);
         product.setStockProduct(product.getStockProduct() - quantity);
+    }
+
+    // Lock products in ID order and check the entire reservation before changing stock.
+    public void reserveForLatePayment(Order order) {
+        Map<Long, Long> physicalQuantities = new TreeMap<>();
+        for (OrderItem item : order.getItemsOrder()) {
+            if (item.getFulfillmentQuantity() <= 0) continue;
+            Product product = item.getProductOrderItem();
+            if (product instanceof ProductPhysical) {
+                physicalQuantities.merge(
+                        product.getIdProduct(), (long) item.getFulfillmentQuantity(), Long::sum);
+            }
+        }
+        Map<Long, ProductPhysical> lockedPhysicalProducts = new TreeMap<>();
+        for (Map.Entry<Long, Long> entry : physicalQuantities.entrySet()) {
+            Product locked = lockProduct(entry.getKey());
+            if (!(locked instanceof ProductPhysical physical)
+                    || !hasAvailableStock(physical, entry.getValue())) {
+                throw new BusinessConflictException(
+                        "No hay stock suficiente para continuar el pedido; resuelve el pago mediante reembolso");
+            }
+            lockedPhysicalProducts.put(entry.getKey(), physical);
+        }
+        physicalQuantities.forEach(
+                (productId, quantity) -> reserveLockedProduct(
+                        lockedPhysicalProducts.get(productId), Math.toIntExact(quantity)));
     }
 
     // The caller holds the order lock, which also protects the reservation flag.

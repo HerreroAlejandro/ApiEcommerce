@@ -20,7 +20,7 @@ import com.api.crud.repositories.RoleDao;
 import com.api.crud.repositories.UserDao;
 import com.api.crud.services.AccountStatusService;
 import com.api.crud.services.AdministrativeHistoryService;
-import com.api.crud.services.CartItemService;
+import com.api.crud.services.AdminCartService;
 import com.api.crud.services.CartService;
 import com.api.crud.services.ChargebackPersistence;
 import com.api.crud.services.ChargebackService;
@@ -35,6 +35,7 @@ import com.api.crud.services.OrderFulfillmentService;
 import com.api.crud.services.OrderQueryService;
 import com.api.crud.services.OrderService;
 import com.api.crud.services.PaymentRefundService;
+import com.api.crud.services.PaymentQueryService;
 import com.api.crud.services.PaymentService;
 import com.api.crud.services.PhysicalReturnService;
 import com.api.crud.services.StoreSaleService;
@@ -99,7 +100,7 @@ class OrderSecurityTests {
         AdminCartController adminCartController() {
             return new AdminCartController(
                     mock(CartService.class),
-                    mock(CartItemService.class),
+                    mock(AdminCartService.class),
                     administrativeHistoryService());
         }
 
@@ -150,13 +151,18 @@ class OrderSecurityTests {
         }
 
         @Bean
+        PaymentQueryService paymentQueryService() {
+            return mock(PaymentQueryService.class);
+        }
+
+        @Bean
         PaymentController paymentController() {
-            return new PaymentController(paymentService());
+            return new PaymentController(paymentService(), paymentQueryService());
         }
 
         @Bean
         AdminPaymentController adminPaymentController() {
-            return new AdminPaymentController(paymentService(), paymentRefundService());
+            return new AdminPaymentController(paymentService(), paymentQueryService(), paymentRefundService());
         }
 
         @Bean

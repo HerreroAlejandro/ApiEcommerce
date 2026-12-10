@@ -10,7 +10,7 @@ import com.api.crud.models.entity.Order;
 import com.api.crud.models.entity.UserModel;
 import com.api.crud.models.enums.OrderStatus;
 import com.api.crud.models.enums.PaymentStatus;
-import com.api.crud.repositories.OrderDao;
+import com.api.crud.repositories.OrderLookupDao;
 import com.api.crud.repositories.OrderQueryDao;
 import com.api.crud.repositories.OrderShipmentStatusDao;
 import com.api.crud.repositories.PaymentDao;
@@ -29,7 +29,7 @@ import java.util.Set;
 @Transactional(readOnly = true)
 public class OrderQueryService {
 
-    private final OrderDao orderDao;
+    private final OrderLookupDao orderDao;
     private final UserDao userDao;
     private final OrderQueryDao queries;
     private final OrderShipmentStatusDao shipments;
@@ -37,7 +37,7 @@ public class OrderQueryService {
     private final ModelMapper mapper;
 
     public OrderQueryService(
-            OrderDao orderDao,
+            OrderLookupDao orderDao,
             UserDao userDao,
             OrderQueryDao queries,
             OrderShipmentStatusDao shipments,

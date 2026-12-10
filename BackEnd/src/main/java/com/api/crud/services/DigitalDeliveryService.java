@@ -10,11 +10,8 @@ import com.api.crud.repositories.*;
 import jakarta.annotation.PostConstruct;
 
 import org.modelmapper.ModelMapper;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -30,16 +27,13 @@ public class DigitalDeliveryService {
 
     private final DigitalDeliveryDao deliveries;
 
-    private final OrderDao orders;
+    private final OrderLookupDao orders;
 
     private final DigitalDeliveryWorkflow workflow;
 
     private final ModelMapper mapper;
 
     private final DigitalFileGateway files;
-
-    @Autowired
-    private ApplicationEventPublisher events;
 
     private final SecureRandom random = new SecureRandom();
 
@@ -48,7 +42,7 @@ public class DigitalDeliveryService {
 
     public DigitalDeliveryService(
             DigitalDeliveryDao deliveries,
-            OrderDao orders,
+            OrderLookupDao orders,
             DigitalDeliveryWorkflow workflow,
             ModelMapper mapper,
             DigitalFileGateway files) {
@@ -84,75 +78,6 @@ public class DigitalDeliveryService {
         return deliveries.getByOrderId(orderId).stream()
                 .map(this::describe)
                 .toList();
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void enablePaidOrder(Order order) {
-        workflow.requirePaid(order);
-        Set<Long> existing = new HashSet<>();
-        boolean enabled = false;
-        deliveries
-                .getByOrderId(order.getIdOrder())
-                .forEach(delivery -> existing.add(delivery.getOrderItem().getIdOrderItem()));
-        for (OrderItem item : order.getItemsOrder()) {
-            if (!(item.getProductOrderItem() instanceof ProductDigital)
-                    || item.getRefundRequestedQuantity() > 0
-                    || item.getFulfillmentQuantity() <= 0
-                    || existing.contains(item.getIdOrderItem())) continue;
-            if (item.getDigitalDownloadLink() == null || item.getDigitalDownloadLink().isBlank()) {
-                throw new BusinessConflictException(
-                        "La compra digital requiere configurar su contenido historico");
-            }
-            DigitalDelivery delivery = new DigitalDelivery();
-            delivery.setOrderItem(item);
-            delivery.setSourceUrl(item.getDigitalDownloadLink());
-            delivery.setStatus(DigitalDeliveryStatus.AVAILABLE);
-            delivery.setEnabledAt(LocalDateTime.now());
-            deliveries.save(delivery);
-            enabled = true;
-        }
-        if (enabled && order.getUserOrder() != null) {
-            events.publishEvent(new DigitalDownloadReady(
-                    order.getUserOrder().getEmail(), order.getIdOrder()));
-        }
-    }
-
-    record DigitalDownloadReady(String email, Long orderId) {}
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void revokeOrder(Order order) {
-        for (DigitalDelivery delivery : deliveries.getByOrderId(order.getIdOrder())) {
-            delivery.setStatus(DigitalDeliveryStatus.REVOKED);
-            delivery.setRevokedAt(LocalDateTime.now());
-            invalidateToken(delivery);
-        }
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void revokeItems(Order order, Set<Long> itemIds) {
-        for (DigitalDelivery delivery : deliveries.getByOrderId(order.getIdOrder())) {
-            if (!itemIds.contains(delivery.getOrderItem().getIdOrderItem())) continue;
-            delivery.setStatus(DigitalDeliveryStatus.REVOKED);
-            delivery.setRevokedAt(LocalDateTime.now());
-            invalidateToken(delivery);
-        }
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void restorePaidOrderAccess(Order order) {
-        workflow.requirePaid(order);
-        enablePaidOrder(order);
-        for (DigitalDelivery delivery : deliveries.getByOrderId(order.getIdOrder())) {
-            if (delivery.getStatus() != DigitalDeliveryStatus.REVOKED
-                    || delivery.getOrderItem().getRefundRequestedQuantity() > 0
-                    || delivery.getOrderItem().getFulfillmentQuantity() <= 0) continue;
-            delivery.setStatus(
-                    delivery.getAttemptCount() < limit(delivery)
-                            ? DigitalDeliveryStatus.AVAILABLE
-                            : DigitalDeliveryStatus.USED);
-            delivery.setRevokedAt(null);
-            invalidateToken(delivery);
-        }
     }
 
     @Transactional
@@ -191,10 +116,10 @@ public class DigitalDeliveryService {
         files.validateSource(delivery.getSourceUrl());
         delivery.setAttemptedAt(LocalDateTime.now());
         delivery.setAttemptCount(Math.incrementExact(delivery.getAttemptCount()));
-        if (delivery.getAttemptCount() >= limit(delivery)) {
+        if (delivery.getAttemptCount() >= delivery.effectiveDownloadLimit()) {
             delivery.setStatus(DigitalDeliveryStatus.USED);
         }
-        invalidateToken(delivery);
+        delivery.invalidateToken();
         workflow.audit(
                 delivery,
                 locked.actor(),
@@ -220,7 +145,7 @@ public class DigitalDeliveryService {
         delivery.setDownloadLimit(Math.incrementExact(delivery.getAttemptCount()));
         delivery.setAccessDeadline(LocalDateTime.now().plusDays(7));
         delivery.setStatus(DigitalDeliveryStatus.AVAILABLE);
-        invalidateToken(delivery);
+        delivery.invalidateToken();
         workflow.audit(delivery, locked.actor(), "DIGITAL_DOWNLOAD_REOPEN", previous, "AVAILABLE", motive);
     }
 
@@ -234,12 +159,8 @@ public class DigitalDeliveryService {
         }
     }
 
-    private int limit(DigitalDelivery delivery) {
-        return delivery.getDownloadLimit() == null ? 2 : delivery.getDownloadLimit();
-    }
-
     private int remaining(DigitalDelivery delivery) {
-        return Math.max(0, limit(delivery) - delivery.getAttemptCount());
+        return Math.max(0, delivery.effectiveDownloadLimit() - delivery.getAttemptCount());
     }
 
     private LocalDateTime deadline(DigitalDelivery delivery) {
@@ -272,11 +193,6 @@ public class DigitalDeliveryService {
                     ? DigitalDeliveryStatus.AVAILABLE : DigitalDeliveryStatus.USED);
         }
         return response;
-    }
-
-    private void invalidateToken(DigitalDelivery delivery) {
-        delivery.setTokenHash(null);
-        delivery.setTokenExpiresAt(null);
     }
 
     private String hash(String token) {

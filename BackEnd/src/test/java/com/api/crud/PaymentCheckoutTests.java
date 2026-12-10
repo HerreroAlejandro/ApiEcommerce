@@ -54,7 +54,7 @@ class PaymentCheckoutTests {
         item.setProductName("Compra");
         order.setItemsOrder(List.of(item));
         UserDao users = mock(UserDao.class);
-        OrderDao orders = mock(OrderDao.class);
+        OrderLookupDao orders = mock(OrderLookupDao.class);
         when(users.getUserByEmail("buyer@example.com")).thenReturn(Optional.of(user));
         when(orders.getOrderById(10L)).thenReturn(Optional.of(order));
         when(workflow.lockOrder(10L)).thenReturn(order);
@@ -94,7 +94,7 @@ class PaymentCheckoutTests {
                         new ModelMapperConfig().modelMapper());
         service = new PaymentService(
                 persistence, mock(PaymentConfirmationService.class), gateway, mock(PaymentOrderReader.class),
-                mock(MercadoPagoWebhookVerifier.class), payments, orders, users,
+                mock(MercadoPagoWebhookVerifier.class), payments, users,
                 new ModelMapperConfig().modelMapper(), mock(ChargebackService.class), mock(LatePaymentService.class));
     }
 

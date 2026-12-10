@@ -6,7 +6,7 @@ import com.api.crud.DTO.CartItemAdminDetailDTO;
 import com.api.crud.DTO.CartItemAdminListDTO;
 import com.api.crud.DTO.ChangeReasonRequestDTO;
 import com.api.crud.exceptions.ResourceNotFoundException;
-import com.api.crud.services.CartItemService;
+import com.api.crud.services.AdminCartService;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -21,16 +21,16 @@ import java.util.List;
 @RequestMapping("/admin/cart-items")
 public class AdminCartItemController {
 
-    private final CartItemService cartItemService;
+    private final AdminCartService adminCartService;
 
-    public AdminCartItemController(CartItemService cartItemService) {
-        this.cartItemService = cartItemService;
+    public AdminCartItemController(AdminCartService adminCartService) {
+        this.adminCartService = adminCartService;
     }
 
     @PostMapping("/addItem")
     public ResponseEntity<Void> addItem(
             Authentication authentication, @Valid @RequestBody AdminCartItemAddRequestDTO dto) {
-        cartItemService.addAdminItem(
+        adminCartService.addAdminItem(
                 authentication.getName(),
                 dto.getUserId(),
                 dto.getProductId(),
@@ -44,7 +44,7 @@ public class AdminCartItemController {
             Authentication authentication,
             @PathVariable @Positive Long itemId,
             @Valid @RequestBody AdminCartItemQuantityRequestDTO dto) {
-        cartItemService.updateAdminItemAmount(
+        adminCartService.updateAdminItemAmount(
                 authentication.getName(), itemId, dto.getAmount(), dto.getReason());
         return ResponseEntity.noContent().build();
     }
@@ -54,7 +54,7 @@ public class AdminCartItemController {
             Authentication authentication,
             @PathVariable @Positive Long itemId,
             @Valid @RequestBody AdminCartItemQuantityRequestDTO dto) {
-        cartItemService.increaseAdminItemAmount(
+        adminCartService.increaseAdminItemAmount(
                 authentication.getName(), itemId, dto.getAmount(), dto.getReason());
         return ResponseEntity.noContent().build();
     }
@@ -64,7 +64,7 @@ public class AdminCartItemController {
             Authentication authentication,
             @PathVariable @Positive Long itemId,
             @Valid @RequestBody AdminCartItemQuantityRequestDTO dto) {
-        cartItemService.decreaseAdminItemAmount(
+        adminCartService.decreaseAdminItemAmount(
                 authentication.getName(), itemId, dto.getAmount(), dto.getReason());
         return ResponseEntity.noContent().build();
     }
@@ -74,7 +74,7 @@ public class AdminCartItemController {
             Authentication authentication,
             @PathVariable @Positive Long itemId,
             @Valid @RequestBody ChangeReasonRequestDTO dto) {
-        cartItemService.removeAdminItem(authentication.getName(), itemId, dto.getReason());
+        adminCartService.removeAdminItem(authentication.getName(), itemId, dto.getReason());
         return ResponseEntity.noContent().build();
     }
 
@@ -83,14 +83,14 @@ public class AdminCartItemController {
             Authentication authentication,
             @PathVariable @Positive Long cartId,
             @Valid @RequestBody ChangeReasonRequestDTO dto) {
-        cartItemService.clearAdminCart(authentication.getName(), cartId, dto.getReason());
+        adminCartService.clearAdminCart(authentication.getName(), cartId, dto.getReason());
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/getCartItemById/{cartItemId}")
     public ResponseEntity<CartItemAdminDetailDTO> getCartItemById(
             @PathVariable @Positive Long cartItemId) {
-        return cartItemService
+        return adminCartService
                 .getCartItemById(cartItemId)
                 .map(ResponseEntity::ok)
                 .orElseThrow(() -> new ResourceNotFoundException());
@@ -99,6 +99,6 @@ public class AdminCartItemController {
     @GetMapping("/getItemsByCartId/{cartId}")
     public ResponseEntity<List<CartItemAdminListDTO>> getItemsByCartId(
             @PathVariable @Positive Long cartId) {
-        return ResponseEntity.ok(cartItemService.getItemsByCartId(cartId));
+        return ResponseEntity.ok(adminCartService.getItemsByCartId(cartId));
     }
 }

@@ -8,7 +8,9 @@ import com.api.crud.exceptions.BusinessConflictException;
 import com.api.crud.models.entity.*;
 import com.api.crud.models.enums.*;
 import com.api.crud.repositories.*;
+import com.api.crud.services.DigitalProductOrderPreparation;
 import com.api.crud.services.InventoryService;
+import com.api.crud.services.PhysicalProductOrderPreparation;
 import com.api.crud.services.OrderExpirationScheduler;
 import com.api.crud.services.OrderExpirationService;
 import com.api.crud.services.OrderService;
@@ -46,8 +48,11 @@ class OrderExpirationTests {
         actor.setId(7L);
         when(users.getUserByEmail("admin@example.com")).thenReturn(Optional.of(actor));
         orderCommands = new OrderService(
-                mock(OrderDao.class), users, workflow, new ModelMapperConfig().modelMapper(),
-                mock(OrderShippingService.class), inventory);
+                mock(OrderDao.class),
+                mock(OrderLookupDao.class), users, workflow, new ModelMapperConfig().modelMapper(),
+                mock(OrderShippingService.class), inventory,
+                        List.of(new PhysicalProductOrderPreparation(inventory),
+                                new DigitalProductOrderPreparation()));
         product = new ProductPhysical();
         product.setIdProduct(4L);
         product.setStockProduct(3);

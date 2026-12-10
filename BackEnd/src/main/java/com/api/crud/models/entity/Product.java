@@ -61,7 +61,6 @@ public abstract class Product {
     private String category;
 
     @Getter
-    @Setter
     @NotNull(message = "Product type cannot be null")
     @Enumerated(EnumType.STRING)
     @Column(name = "type")
@@ -77,7 +76,7 @@ public abstract class Product {
     @Setter
     private List<OrderItem> orderItems;
 
-    public Product(
+    protected Product(
             String nameProduct,
             BigDecimal priceProduct,
             String description,
@@ -92,10 +91,18 @@ public abstract class Product {
         this.type = type;
     }
 
-    public Product() {}
+    protected Product() {}
+
+    protected Product(ProductType type) {
+        this.type = type;
+    }
 
     public boolean allowsMultipleUnitsPerPurchase() {
         return true;
+    }
+
+    public boolean requiresDigitalDownload() {
+        return false;
     }
 
     public boolean requiresShipping() {

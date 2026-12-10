@@ -1,5 +1,6 @@
 package com.api.crud.services;
 
+import com.api.crud.models.enums.ProviderPaymentState;
 import com.api.crud.DTO.PaymentResponseDTO;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
@@ -28,7 +29,7 @@ public class PaymentConfirmationService {
 
     private final OrderWorkflowDao workflow;
 
-    private final DigitalDeliveryService deliveries;
+    private final DigitalOrderAccessService deliveries;
 
     private final OrderExpirationService expiration;
 
@@ -41,7 +42,7 @@ public class PaymentConfirmationService {
     public PaymentConfirmationService(
             PaymentDao payments,
             OrderWorkflowDao workflow,
-            DigitalDeliveryService deliveries,
+            DigitalOrderAccessService deliveries,
             OrderExpirationService expiration,
             ModelMapper mapper,
             PaymentRefundDao refunds,
@@ -175,10 +176,10 @@ public class PaymentConfirmationService {
             if (winner) hold(order);
         } else if (chargebacks.apply(payment, remote)) {
             // Chargeback lifecycle preserves fulfillment history and verifies case resolution.
-        } else if ("refunded".equals(remote.status())
+        } else if (remote.state() == ProviderPaymentState.REFUNDED
                 && remote.refundedAmount().compareTo(remote.amount()) == 0) {
             refundConfirmation.applyFullRefund(order, remote);
-        } else if ("charged_back".equals(remote.status())) {
+        } else if (remote.state().isChargeback()) {
             payment.setReviewReason(PaymentReviewReason.CHARGEBACK);
             if (winner || order.getProviderPaymentId() == null) hold(order);
         } else if (remote.refundedAmount().signum() > 0) {
@@ -189,7 +190,7 @@ public class PaymentConfirmationService {
                             : chargebackHeld
                                     ? PaymentReviewReason.CHARGEBACK
                                     : PaymentReviewReason.PARTIAL_REFUND);
-            if (winner && explained && "approved".equals(remote.status())) {
+            if (winner && explained && remote.state() == ProviderPaymentState.APPROVED) {
                 if (order.getPaymentStatus() == PaymentStatus.REVIEW) {
                     recoverReviewedPurchase(order, payment, remote);
                 } else if (canContinue(order)
@@ -203,22 +204,18 @@ public class PaymentConfirmationService {
                 if (order.getProviderPaymentId() == null) order.setProviderPaymentId(remote.id());
                 hold(order);
             }
-        } else if ("approved".equals(remote.status())) {
+        } else if (remote.state() == ProviderPaymentState.APPROVED) {
             approve(order, checkout, payment, remote);
-        } else if (Set.of("pending", "in_process", "authorized", "rejected", "cancelled")
-                .contains(remote.status())) {
+        } else if (remote.state().isPending() || remote.state().isUnsuccessful()) {
             if (winner) {
                 payment.setReviewReason(PaymentReviewReason.INVALID_PROVIDER_STATE);
                 hold(order);
             } else if (OrderTransitions.awaitsPayment(order)) {
                 boolean pending =
-                        Set.of("pending", "in_process", "authorized").contains(remote.status());
+                        remote.state().isPending();
                 if (pending) OrderTransitions.recordPaymentAttempt(order, true);
                 else if (payments.getByOrderId(order.getIdOrder()).stream()
-                        .noneMatch(
-                                p ->
-                                        Set.of("pending", "in_process", "authorized")
-                                                .contains(p.getProviderStatus())))
+                        .noneMatch(p -> p.providerState().isPending()))
                     OrderTransitions.recordPaymentAttempt(order, false);
             }
         } else {
@@ -292,7 +289,7 @@ public class PaymentConfirmationService {
     private void recoverReviewedPurchase(Order order, Payment payment, VerifiedPayment remote) {
         if (order.getPaymentStatus() != PaymentStatus.REVIEW
                 || !remote.id().equals(order.getProviderPaymentId())
-                || !"approved".equals(remote.status())) return;
+                || remote.state() != ProviderPaymentState.APPROVED) return;
         if (refunds.getByPaymentId(payment.getId())
                         .filter(
                                 refund ->

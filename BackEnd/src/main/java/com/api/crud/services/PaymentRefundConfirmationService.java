@@ -26,12 +26,12 @@ public class PaymentRefundConfirmationService {
     private final PaymentRefundDao refunds;
     private final PaymentRefundAttemptDao attempts;
     private final OrderWorkflowDao workflow;
-    private final DigitalDeliveryService deliveries;
+    private final DigitalOrderAccessService deliveries;
     private final OrderService orders;
 
     public PaymentRefundConfirmationService(
             PaymentRefundDao refunds, PaymentRefundAttemptDao attempts, OrderWorkflowDao workflow,
-            DigitalDeliveryService deliveries, OrderService orders) {
+            DigitalOrderAccessService deliveries, OrderService orders) {
         this.refunds = refunds;
         this.attempts = attempts;
         this.workflow = workflow;

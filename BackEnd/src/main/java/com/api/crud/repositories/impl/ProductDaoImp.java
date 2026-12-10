@@ -3,6 +3,7 @@ package com.api.crud.repositories.impl;
 import com.api.crud.exceptions.BusinessConflictException;
 import com.api.crud.models.entity.Product;
 import com.api.crud.models.enums.ProductType;
+import com.api.crud.repositories.ProductCatalogDao;
 import com.api.crud.repositories.ProductDao;
 import com.api.crud.repositories.ProductLockDao;
 
@@ -25,7 +26,7 @@ import java.util.Optional;
 
 @Repository
 @Transactional
-public class ProductDaoImp implements ProductDao, ProductLockDao {
+public class ProductDaoImp implements ProductDao, ProductCatalogDao, ProductLockDao {
 
     private static final Logger logger = LoggerFactory.getLogger(ProductDaoImp.class);
 

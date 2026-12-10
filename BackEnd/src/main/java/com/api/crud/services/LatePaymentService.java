@@ -1,5 +1,6 @@
 package com.api.crud.services;
 
+import com.api.crud.models.enums.ProviderPaymentState;
 import com.api.crud.DTO.PaymentAdminResponseDTO;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.*;
@@ -16,21 +17,19 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.Map;
-import java.util.TreeMap;
 
 @Service
 public class LatePaymentService {
 
     private final PaymentDao payments;
     private final OrderWorkflowDao workflow;
-    private final DigitalDeliveryService deliveries;
+    private final DigitalOrderAccessService deliveries;
     private final ModelMapper mapper;
     private final PaymentRefundDao refunds;
     private final InventoryService inventory;
 
     public LatePaymentService(
-            PaymentDao payments, OrderWorkflowDao workflow, DigitalDeliveryService deliveries,
+            PaymentDao payments, OrderWorkflowDao workflow, DigitalOrderAccessService deliveries,
             ModelMapper mapper, PaymentRefundDao refunds, InventoryService inventory) {
         this.payments = payments;
         this.workflow = workflow;
@@ -63,7 +62,7 @@ public class LatePaymentService {
                 || !OrderTransitions.canReopenLatePayment(order)
                 || (order.getProviderPaymentId() != null
                         && !verified.id().equals(order.getProviderPaymentId()))
-                || !"approved".equals(verified.status())
+                || verified.state() != ProviderPaymentState.APPROVED
                 || verified.refundedAmount().signum() != 0
                 || payment.getRefundedAmount().signum() != 0
                 || (verified.chargebackCaseIds() != null
@@ -78,7 +77,7 @@ public class LatePaymentService {
                 remote.payments().stream()
                         .filter(
                                 candidate ->
-                                        "approved".equals(candidate.status())
+                                        candidate.state() == ProviderPaymentState.APPROVED
                                                 && candidate.refundedAmount().signum() == 0)
                         .count();
         if (outstandingApprovals != 1) {
@@ -100,33 +99,14 @@ public class LatePaymentService {
             throw new BusinessConflictException("No se puede volver a reservar esta compra");
         }
 
-        Map<Long, Long> physicalQuantities = new TreeMap<>();
         for (OrderItem item : order.getItemsOrder()) {
-            if (item.getFulfillmentQuantity() <= 0) continue;
-            Product product = item.getProductOrderItem();
-            if (product instanceof ProductPhysical) {
-                physicalQuantities.merge(
-                        product.getIdProduct(), (long) item.getFulfillmentQuantity(), Long::sum);
-            } else if (product instanceof ProductDigital
-                    && (item.getDigitalDownloadLink() == null
-                            || item.getDigitalDownloadLink().isBlank())) {
+            if (item.getFulfillmentQuantity() > 0 && item.requiresDigitalDownload()
+                    && !item.hasHistoricalDownloadLink()) {
                 throw new BusinessConflictException(
                         "Falta el contenido digital histórico de un artículo de la compra");
             }
         }
-        Map<Long, ProductPhysical> lockedPhysicalProducts = new TreeMap<>();
-        for (Map.Entry<Long, Long> entry : physicalQuantities.entrySet()) {
-            Product locked = inventory.lockProduct(entry.getKey());
-            if (!(locked instanceof ProductPhysical physical)
-                    || !inventory.hasAvailableStock(physical, entry.getValue())) {
-                throw new BusinessConflictException(
-                        "No hay stock suficiente para continuar el pedido; resuelve el pago mediante reembolso");
-            }
-            lockedPhysicalProducts.put(entry.getKey(), physical);
-        }
-        physicalQuantities.forEach(
-                (productId, quantity) -> inventory.reserveLockedProduct(
-                        lockedPhysicalProducts.get(productId), Math.toIntExact(quantity)));
+        inventory.reserveForLatePayment(order);
 
         order.setStockDeducted(true);
         OrderTransitions.reopenWithVerifiedPayment(order);

@@ -48,7 +48,6 @@ class PaymentWebhookEndpointTests {
                         client,
                         new MercadoPagoWebhookVerifier(properties),
                         mock(PaymentDao.class),
-                        mock(OrderDao.class),
                         mock(UserDao.class),
                         new ModelMapper(),
                         mock(ChargebackService.class), mock(LatePaymentService.class));

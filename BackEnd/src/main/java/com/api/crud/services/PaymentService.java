@@ -4,11 +4,8 @@ import com.api.crud.DTO.*;
 import com.api.crud.exceptions.*;
 import com.api.crud.models.entity.UserModel;
 import com.api.crud.repositories.*;
-import com.api.crud.validation.InputRules;
 
 import org.modelmapper.ModelMapper;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,8 +28,6 @@ public class PaymentService {
 
     private final PaymentDao payments;
 
-    private final OrderDao orders;
-
     private final UserDao users;
 
     private final ModelMapper mapper;
@@ -46,7 +41,6 @@ public class PaymentService {
             PaymentOrderReader paymentOrders,
             PaymentWebhookVerifier verifier,
             PaymentDao payments,
-            OrderDao orders,
             UserDao users,
             ModelMapper mapper,
             ChargebackService chargebacks,
@@ -57,7 +51,6 @@ public class PaymentService {
         this.paymentOrders = paymentOrders;
         this.verifier = verifier;
         this.payments = payments;
-        this.orders = orders;
         this.users = users;
         this.mapper = mapper;
         this.chargebacks = chargebacks;
@@ -84,35 +77,6 @@ public class PaymentService {
 
     private UserModel user(String email) {
         return users.getUserByEmail(email).orElseThrow(UnauthenticatedException::new);
-    }
-
-    private void staff(String email) {
-        if (user(email).getRoleNames().stream()
-                .noneMatch(role -> role.equals("ADMIN") || role.equals("SUPPORT")))
-            throw new ForbiddenOperationException();
-    }
-
-    @Transactional(readOnly = true)
-    public List<PaymentResponseDTO> getMyPayments(String email, Long orderId) {
-        long userId = user(email).getId();
-        orders.getOrderById(orderId)
-                .filter(
-                        order ->
-                                order.getUserOrder() != null
-                                        && order.getUserOrder().getId() == userId)
-                .orElseThrow(ResourceNotFoundException::new);
-        return payments.getByOrderId(orderId).stream()
-                .map(payment -> mapper.map(payment, PaymentResponseDTO.class))
-                .toList();
-    }
-
-    @Transactional(readOnly = true)
-    public List<PaymentResponseDTO> getAdminPayments(String email, Long orderId) {
-        staff(email);
-        orders.getOrderById(orderId).orElseThrow(ResourceNotFoundException::new);
-        return payments.getByOrderId(orderId).stream()
-                .map(payment -> mapper.map(payment, PaymentResponseDTO.class))
-                .toList();
     }
 
     public void synchronizeByOrderId(String email, Long orderId) {
@@ -151,13 +115,5 @@ public class PaymentService {
         }
         return latePayments.continueLateApproval(
                 remote, paymentId, actor.getId(), reason);
-    }
-
-    @Transactional(readOnly = true)
-    public Page<PaymentAdminResponseDTO> getReviewPayments(String email, Pageable pageable) {
-        staff(email);
-        InputRules.page(pageable);
-        return payments.getReviewPayments(pageable)
-                .map(payment -> mapper.map(payment, PaymentAdminResponseDTO.class));
     }
 }

@@ -18,12 +18,16 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional(readOnly = true)
 public class OrderService {
 
     private final OrderDao orderDao;
+
+    private final OrderLookupDao orderLookup;
 
     private final UserDao userDao;
 
@@ -35,6 +39,8 @@ public class OrderService {
 
     private final InventoryService inventory;
 
+    private final Map<ProductType, ProductOrderPreparation> productPreparations;
+
     @Value("${orders.expiration.reservation-minutes:30}")
     private long reservationMinutes = 30;
 
@@ -43,17 +49,22 @@ public class OrderService {
 
     public OrderService(
             OrderDao orderDao,
+            OrderLookupDao orderLookup,
             UserDao userDao,
             OrderWorkflowDao workflow,
             ModelMapper mapper,
             OrderShippingService shipping,
-            InventoryService inventory) {
+            InventoryService inventory,
+            List<ProductOrderPreparation> productPreparations) {
         this.orderDao = orderDao;
+        this.orderLookup = orderLookup;
         this.userDao = userDao;
         this.workflow = workflow;
         this.mapper = mapper;
         this.shipping = shipping;
         this.inventory = inventory;
+        this.productPreparations = productPreparations.stream()
+                .collect(Collectors.toUnmodifiableMap(ProductOrderPreparation::type, Function.identity()));
     }
 
     @PostConstruct
@@ -71,7 +82,7 @@ public class OrderService {
 
     private Order owned(String email, Long id) {
         long userId = user(email).getId();
-        return orderDao.getOrderById(id)
+        return orderLookup.getOrderById(id)
                 .filter(
                         order ->
                                 order.getUserOrder() != null
@@ -132,17 +143,12 @@ public class OrderService {
             ProductPurchaseRules.requireAllowedQuantity(product, quantity);
             if (amount <= 0 || !product.isActive())
                 throw conflict("Producto o cantidad no disponible");
-            if (product instanceof ProductPhysical physical) {
-                inventory.reserveLockedProduct(physical, amount);
-            }
             OrderItem line = new OrderItem(order, product, amount, product.getPriceProduct());
             line.setProductName(product.getNameProduct());
-            if (product instanceof ProductDigital digital) {
-                if (digital.getDownloadLink() == null || digital.getDownloadLink().isBlank()) {
-                    throw conflict("El producto digital no tiene contenido disponible");
-                }
-                line.setDigitalDownloadLink(digital.getDownloadLink());
-            }
+            ProductType type = product.getType();
+            ProductOrderPreparation preparation = type == null ? null : productPreparations.get(type);
+            if (preparation == null) throw conflict("Producto no disponible para la compra");
+            preparation.prepare(line);
             purchased.add(line);
             total = total.add(line.getSubtotal());
         }

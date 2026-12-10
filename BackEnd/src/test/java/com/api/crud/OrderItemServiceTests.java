@@ -23,7 +23,7 @@ class OrderItemServiceTests {
 
     private OrderItemDao items;
 
-    private OrderDao orders;
+    private OrderLookupDao orders;
 
     private Order order;
 
@@ -32,7 +32,7 @@ class OrderItemServiceTests {
     @BeforeEach
     void setUp() {
         items = mock(OrderItemDao.class);
-        orders = mock(OrderDao.class);
+        orders = mock(OrderLookupDao.class);
         UserDao users = mock(UserDao.class);
         UserModel user = new UserModel();
         user.setId(7L);

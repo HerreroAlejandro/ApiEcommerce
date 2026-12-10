@@ -4,7 +4,7 @@ import com.api.crud.DTO.ProductCatalogDTO;
 import com.api.crud.DTO.ProductDetailDTO;
 import com.api.crud.models.entity.Product;
 import com.api.crud.models.enums.ProductType;
-import com.api.crud.repositories.ProductDao;
+import com.api.crud.repositories.ProductCatalogDao;
 import com.api.crud.validation.InputRules;
 
 import org.modelmapper.ModelMapper;
@@ -25,11 +25,11 @@ public class ProductCatalogService {
 
     private static final Logger logger = LoggerFactory.getLogger(ProductCatalogService.class);
 
-    private final ProductDao productDao;
+    private final ProductCatalogDao productDao;
     private final ModelMapper modelMapper;
 
     public ProductCatalogService(
-            ProductDao productDao,
+            ProductCatalogDao productDao,
             ModelMapper modelMapper) {
         this.productDao = productDao;
         this.modelMapper = modelMapper;

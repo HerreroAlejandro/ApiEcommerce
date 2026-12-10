@@ -19,14 +19,14 @@ public class OrderItemService {
 
     private final OrderItemDao items;
 
-    private final OrderDao orders;
+    private final OrderLookupDao orders;
 
     private final UserDao users;
 
     private final ModelMapper modelMapper;
 
     public OrderItemService(
-            OrderItemDao items, OrderDao orders, UserDao users, ModelMapper modelMapper) {
+            OrderItemDao items, OrderLookupDao orders, UserDao users, ModelMapper modelMapper) {
         this.items = items;
         this.orders = orders;
         this.users = users;

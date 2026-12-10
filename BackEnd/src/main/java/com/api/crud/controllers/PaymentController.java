@@ -2,6 +2,7 @@ package com.api.crud.controllers;
 
 import com.api.crud.DTO.CheckoutResponseDTO;
 import com.api.crud.DTO.PaymentResponseDTO;
+import com.api.crud.services.PaymentQueryService;
 import com.api.crud.services.PaymentService;
 
 import jakarta.validation.constraints.Positive;
@@ -18,9 +19,11 @@ import java.util.List;
 public class PaymentController {
 
     private final PaymentService payments;
+    private final PaymentQueryService queries;
 
-    public PaymentController(PaymentService payments) {
+    public PaymentController(PaymentService payments, PaymentQueryService queries) {
         this.payments = payments;
+        this.queries = queries;
     }
     
     //Solicitar inicio de pago, el comprador inicia o recupera el checkout de su orden.
@@ -36,6 +39,6 @@ public class PaymentController {
     @GetMapping("/{orderId}/payments")
     public ResponseEntity<List<PaymentResponseDTO>> getMyPayments(
             Authentication authentication, @PathVariable @Positive Long orderId) {
-        return ResponseEntity.ok(payments.getMyPayments(authentication.getName(), orderId));
+        return ResponseEntity.ok(queries.getMyPayments(authentication.getName(), orderId));
     }
 }

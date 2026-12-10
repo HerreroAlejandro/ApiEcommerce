@@ -20,13 +20,13 @@ import java.util.Objects;
 public class ReplacementShipmentService {
     private final ReplacementShipmentDao shipments;
     private final PhysicalReturnDao returns;
-    private final OrderDao orders;
+    private final OrderLookupDao orders;
     private final OrderWorkflowDao workflow;
     private final UserDao users;
     private final InventoryService inventory;
 
     public ReplacementShipmentService(ReplacementShipmentDao shipments, PhysicalReturnDao returns,
-            OrderDao orders, OrderWorkflowDao workflow, UserDao users, InventoryService inventory) {
+            OrderLookupDao orders, OrderWorkflowDao workflow, UserDao users, InventoryService inventory) {
         this.shipments = shipments;
         this.returns = returns;
         this.orders = orders;

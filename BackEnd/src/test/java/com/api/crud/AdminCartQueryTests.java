@@ -8,7 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.api.crud.DTO.CartAdminFilterDTO;
 import com.api.crud.controllers.AdminCartController;
 import com.api.crud.services.AdministrativeHistoryService;
-import com.api.crud.services.CartItemService;
+import com.api.crud.services.AdminCartService;
 import com.api.crud.services.CartService;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +34,7 @@ class AdminCartQueryTests {
         AdminCartController controller =
                 new AdminCartController(
                         service,
-                        mock(CartItemService.class),
+                        mock(AdminCartService.class),
                         mock(AdministrativeHistoryService.class));
         when(service.getCarts(any(), any())).thenAnswer(call -> Page.empty(call.getArgument(1)));
         mvc =

@@ -1,5 +1,6 @@
 package com.api.crud;
 
+import com.api.crud.models.enums.ProviderPaymentState;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -326,6 +327,7 @@ class MercadoPagoClientTests {
         assertEquals(new BigDecimal("150.00"), payment.amount());
         assertEquals("PAY123", payment.id());
         assertEquals("approved", payment.status());
+        assertEquals(ProviderPaymentState.APPROVED, payment.state());
         assertFalse(payment.liveMode());
         assertEquals(Instant.parse("2026-11-09T12:00:00Z"), payment.approvedAt());
         assertThrows(ExternalServiceException.class, () -> client.getOrder("ORDTST124"));
@@ -414,6 +416,7 @@ class MercadoPagoClientTests {
         assertEquals("123456", snapshot.numericPaymentId());
         assertEquals("reimbursed", snapshot.statusDetail());
         assertEquals("charged_back", snapshot.status());
+        assertEquals(ProviderPaymentState.REIMBURSED_CHARGEBACK, snapshot.state());
         transaction.put("status", "processed").put("status_detail", "partially_refunded");
         ((ObjectNode) client.response.path("transactions"))
                 .putArray("refunds")

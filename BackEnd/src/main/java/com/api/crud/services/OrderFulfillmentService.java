@@ -112,7 +112,7 @@ public class OrderFulfillmentService {
         boolean digitalOnly =
                 order.getItemsOrder().stream()
                         .filter(item -> item.getFulfillmentQuantity() > 0)
-                        .allMatch(item -> item.getProductOrderItem() instanceof ProductDigital);
+                        .allMatch(OrderItem::requiresDigitalDownload);
         OrderTransitions.requireFulfillmentTransition(order, status, digitalOnly);
         if (!digitalOnly
                 && order.getDeliveryMethod() == DeliveryMethod.SHIPPING

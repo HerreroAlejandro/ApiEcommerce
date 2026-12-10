@@ -3,7 +3,6 @@ package com.api.crud.services;
 import com.api.crud.exceptions.BusinessConflictException;
 import com.api.crud.models.entity.DigitalDelivery;
 import com.api.crud.models.entity.Order;
-import com.api.crud.models.entity.ProductDigital;
 import com.api.crud.models.entity.UserModel;
 import com.api.crud.models.enums.DigitalDeliveryStatus;
 import com.api.crud.repositories.DigitalDeliveryDao;
@@ -64,7 +63,7 @@ public class DigitalDeliveryCompletionService {
                 .filter(item -> item.getFulfillmentQuantity() > 0)
                 .toList();
         if (items.isEmpty() || items.stream().anyMatch(item ->
-                !(item.getProductOrderItem() instanceof ProductDigital)
+                !item.requiresDigitalDownload()
                         || !downloadedItems.contains(item.getIdOrderItem()))) return;
 
         String previous = order.getOrderStatus().name();

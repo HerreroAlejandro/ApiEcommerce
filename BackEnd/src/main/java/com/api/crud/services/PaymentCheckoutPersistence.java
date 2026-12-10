@@ -23,7 +23,7 @@ public class PaymentCheckoutPersistence {
 
     private final PaymentDao payments;
 
-    private final OrderDao orders;
+    private final OrderLookupDao orders;
 
     private final OrderWorkflowDao workflow;
 
@@ -40,7 +40,7 @@ public class PaymentCheckoutPersistence {
 
     public PaymentCheckoutPersistence(
             PaymentDao payments,
-            OrderDao orders,
+            OrderLookupDao orders,
             OrderWorkflowDao workflow,
             UserDao users,
             CheckoutRequestFactory requests,
@@ -97,9 +97,7 @@ public class PaymentCheckoutPersistence {
                     || item.getProductName().isBlank()
                     || !ProductPurchaseRules.allowsQuantity(
                             item.getProductOrderItem(), item.getAmountOrderItem())
-                    || (item.getProductOrderItem() instanceof ProductDigital
-                            && (item.getDigitalDownloadLink() == null
-                                    || item.getDigitalDownloadLink().isBlank()))) {
+                    || (item.requiresDigitalDownload() && !item.hasHistoricalDownloadLink())) {
                 throw new BusinessConflictException(
                         "El detalle historico requiere una nueva compra o revision");
             }

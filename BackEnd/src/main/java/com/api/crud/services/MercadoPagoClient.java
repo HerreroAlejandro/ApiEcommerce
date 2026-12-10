@@ -1,5 +1,6 @@
 package com.api.crud.services;
 
+import com.api.crud.models.enums.ProviderPaymentState;
 import com.api.crud.config.MercadoPagoProperties;
 import com.api.crud.exceptions.BusinessConflictException;
 import com.api.crud.exceptions.ExternalServiceException;
@@ -289,10 +290,11 @@ public class MercadoPagoClient implements CheckoutGateway, CheckoutRequestFactor
                 if (("partially_refunded".equals(text(attempt, "status_detail"))
                                 || "refunded".equals(text(attempt, "status")))
                         && refunded.signum() == 0) throw unavailable();
-                String status = normalizedStatus(attempt);
+                String statusDetail = text(attempt, "status_detail");
+                ProviderPaymentState state = normalizedState(attempt, statusDetail);
                 BigDecimal paymentAmount = decimal(attempt, "amount");
                 if (refunded.signum() > 0 && refunded.compareTo(paymentAmount) == 0)
-                    status = "refunded";
+                    state = ProviderPaymentState.REFUNDED;
                 Set<String> caseIds = new HashSet<>();
                 boolean unidentifiedChargeback = false;
                 for (JsonNode chargeback : transactions.path("chargebacks")) {
@@ -306,8 +308,9 @@ public class MercadoPagoClient implements CheckoutGateway, CheckoutRequestFactor
                 // Identified historical cases are evaluated by the chargeback lifecycle.
                 // Their continued presence must not hide a later credit/refund of the payment.
                 if (unidentifiedChargeback
-                        || (!caseIds.isEmpty() && !Set.of("approved", "refunded").contains(status)))
-                    status = "charged_back";
+                        || (!caseIds.isEmpty() && state != ProviderPaymentState.APPROVED
+                                && state != ProviderPaymentState.REFUNDED))
+                    state = chargebackState(statusDetail);
                 String numericReference = text(attempt, "reference_id");
                 if (numericReference == null)
                     numericReference = text(attempt.path("reference"), "id");
@@ -316,8 +319,7 @@ public class MercadoPagoClient implements CheckoutGateway, CheckoutRequestFactor
                 // No precise approval time is guaranteed in Orders. Use its canonical update
                 // time conservatively; a first confirmation after expiry requires review.
                 Instant approved = instant(attempt, "date_approved");
-                if (approved == null && "approved".equals(status)) approved = updated;
-                String statusDetail = text(attempt, "status_detail");
+                if (approved == null && state == ProviderPaymentState.APPROVED) approved = updated;
                 if (statusDetail != null && statusDetail.length() > 40) throw unavailable();
                 payments.add(
                         new VerifiedPayment(
@@ -327,7 +329,7 @@ public class MercadoPagoClient implements CheckoutGateway, CheckoutRequestFactor
                                 currency,
                                 paymentAmount,
                                 refunded,
-                                status,
+                                state.storedCode(),
                                 text(attempt.path("payment_method"), "type"),
                                 text(attempt.path("payment_method"), "id"),
                                 approved,
@@ -336,7 +338,8 @@ public class MercadoPagoClient implements CheckoutGateway, CheckoutRequestFactor
                                 Set.copyOf(confirmedRefundIds),
                                 statusDetail,
                                 numericReference,
-                                Set.copyOf(caseIds)));
+                                Set.copyOf(caseIds),
+                                state));
             }
             return new VerifiedOrder(
                     id,
@@ -352,26 +355,25 @@ public class MercadoPagoClient implements CheckoutGateway, CheckoutRequestFactor
         }
     }
 
-    private String normalizedStatus(JsonNode payment) {
-        String status = requiredText(payment, "status");
-        return switch (status) {
-            case "processed" ->
-                    "accredited".equals(text(payment, "status_detail"))
-                                    || "partially_refunded".equals(text(payment, "status_detail"))
-                            ? "approved"
-                            : "unknown";
-            case "created" -> "pending";
-            case "processing", "in_review" -> "in_process";
-            case "action_required" ->
-                    "waiting_capture".equals(text(payment, "status_detail"))
-                            ? "authorized"
-                            : "pending";
-            case "failed" -> "rejected";
-            case "canceled", "expired" -> "cancelled";
-            case "refunded" -> "refunded";
-            case "charged_back" -> "charged_back";
-            default -> "unknown";
+    private ProviderPaymentState normalizedState(JsonNode payment, String detail) {
+        return switch (requiredText(payment, "status")) {
+            case "processed" -> "accredited".equals(detail) || "partially_refunded".equals(detail)
+                    ? ProviderPaymentState.APPROVED : ProviderPaymentState.UNKNOWN;
+            case "created" -> ProviderPaymentState.PENDING;
+            case "processing", "in_review" -> ProviderPaymentState.PROCESSING;
+            case "action_required" -> "waiting_capture".equals(detail)
+                    ? ProviderPaymentState.AUTHORIZED : ProviderPaymentState.PENDING;
+            case "failed" -> ProviderPaymentState.REJECTED;
+            case "canceled", "expired" -> ProviderPaymentState.CANCELLED;
+            case "refunded" -> ProviderPaymentState.REFUNDED;
+            case "charged_back" -> chargebackState(detail);
+            default -> ProviderPaymentState.UNKNOWN;
         };
+    }
+
+    private ProviderPaymentState chargebackState(String detail) {
+        return "reimbursed".equals(detail)
+                ? ProviderPaymentState.REIMBURSED_CHARGEBACK : ProviderPaymentState.CHARGEBACK;
     }
 
     private void requireOrderId(String id) {
@@ -418,7 +420,7 @@ public class MercadoPagoClient implements CheckoutGateway, CheckoutRequestFactor
                 logProviderFailure(method, path, response);
                 if ("POST".equals(method) && path.matches("/v1/orders/ORD[A-Z0-9]{1,61}/refund")) {
                     String code = refundRejectionCode(response);
-                    if (code != null) throw new RefundRejectedException(code);
+                    if (code != null) throw refundRejection(code);
                 }
                 throw unavailable();
             }
@@ -442,6 +444,22 @@ public class MercadoPagoClient implements CheckoutGateway, CheckoutRequestFactor
     protected HttpResponse<String> send(HttpRequest request)
             throws IOException, InterruptedException {
         return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private RefundRejectedException refundRejection(String code) {
+        String description =
+                switch (code) {
+                    case "refund_amount_exceeds" ->
+                            "El importe solicitado supera el disponible para reembolso";
+                    case "transaction_not_found" ->
+                            "Mercado Pago rechazo el identificador de la transaccion";
+                    case "cannot_refund_order" ->
+                            "Mercado Pago no permite reembolsar la orden en su estado actual";
+                    default ->
+                            throw new ExternalServiceException(
+                                    "El rechazo del reembolso requiere revision");
+                };
+        return new RefundRejectedException(code, description);
     }
 
     private String refundRejectionCode(HttpResponse<String> response) {

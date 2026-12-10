@@ -1,5 +1,6 @@
 package com.api.crud.services;
 
+import com.api.crud.models.enums.ProviderPaymentState;
 import com.api.crud.models.entity.*;
 import com.api.crud.models.enums.*;
 import com.api.crud.repositories.*;
@@ -20,14 +21,14 @@ public class ChargebackLifecycle {
     private final PaymentRefundDao refunds;
     private final OrderWorkflowDao workflow;
     private final OrderService orders;
-    private final DigitalDeliveryService deliveries;
+    private final DigitalOrderAccessService deliveries;
 
     public ChargebackLifecycle(
             ChargebackDao cases,
             PaymentRefundDao refunds,
             OrderWorkflowDao workflow,
             OrderService orders,
-            DigitalDeliveryService deliveries) {
+            DigitalOrderAccessService deliveries) {
         this.cases = cases;
         this.refunds = refunds;
         this.workflow = workflow;
@@ -51,7 +52,7 @@ public class ChargebackLifecycle {
             audit(payment, "CHARGEBACK_DETECTED", null, caseId);
         }
         if (history.isEmpty()
-                && !"charged_back".equals(remote.status())
+                && !remote.state().isChargeback()
                 && payment.getReviewReason() != PaymentReviewReason.CHARGEBACK
                 && payment.getReviewReason() != PaymentReviewReason.CHARGEBACK_LOST) return false;
         history.forEach(cases::refresh);
@@ -74,10 +75,9 @@ public class ChargebackLifecycle {
                 history.stream()
                         .anyMatch(record -> record.getResolution() == ChargebackResolution.LOST);
         boolean credited =
-                "approved".equals(remote.status())
-                        || ("charged_back".equals(remote.status())
-                                && "reimbursed".equals(remote.statusDetail()))
-                        || ("refunded".equals(remote.status())
+                remote.state() == ProviderPaymentState.APPROVED
+                        || remote.state() == ProviderPaymentState.REIMBURSED_CHARGEBACK
+                        || (remote.state() == ProviderPaymentState.REFUNDED
                                 && remote.refundedAmount().compareTo(remote.amount()) == 0);
         if (primary && (open || lost || !credited)) {
             if (before == PaymentStatus.REVIEW

@@ -4,14 +4,20 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.api.crud.DTO.*;
+import com.api.crud.config.ModelMapperConfig;
+import com.api.crud.models.enums.ProductType;
 import com.api.crud.exceptions.*;
+import com.api.crud.models.entity.ProductCategory;
 import com.api.crud.models.entity.ProductDigital;
 import com.api.crud.models.entity.ProductPhysical;
 import com.api.crud.repositories.ProductLockDao;
 import com.api.crud.repositories.ProductCategoryDao;
 import com.api.crud.repositories.ProductDao;
+import com.api.crud.repositories.ProductCatalogDao;
 import com.api.crud.services.AdminProductService;
+import com.api.crud.services.DigitalProductCreation;
 import com.api.crud.services.InventoryService;
+import com.api.crud.services.PhysicalProductCreation;
 import com.api.crud.services.ProductCatalogService;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +27,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 class ProductValidationRulesTests {
@@ -31,19 +38,61 @@ class ProductValidationRulesTests {
 
     private ProductDao products;
 
+    private ProductCategoryDao categories;
+
     private ProductPhysical product;
 
     @BeforeEach
     void setUp() {
         products = mock(ProductDao.class);
         ModelMapper mapper = mock(ModelMapper.class);
-        service = new AdminProductService(products, mock(ProductCategoryDao.class), mapper,
-                new InventoryService(mock(ProductLockDao.class)));
-        catalog = new ProductCatalogService(products, mapper);
+        categories = mock(ProductCategoryDao.class);
+        ModelMapper productMapper = new ModelMapperConfig().modelMapper();
+        service = new AdminProductService(products, categories, mapper,
+                new InventoryService(mock(ProductLockDao.class)),
+                List.of(new PhysicalProductCreation(productMapper), new DigitalProductCreation(productMapper)));
+        catalog = new ProductCatalogService(mock(ProductCatalogDao.class), mapper);
         product = new ProductPhysical();
         product.setPriceProduct(new BigDecimal("1.99"));
         product.setStockProduct(5);
         when(products.getProductById(1L)).thenReturn(Optional.of(product));
+    }
+
+    @Test
+    void creationUsesTheSelectedProductTypeAndResolvedCategory() {
+        ProductCategory category = new ProductCategory();
+        category.setName("Catalogo");
+        when(categories.getByName("Catalogo")).thenReturn(Optional.of(category));
+        ProductSaveDTO request = new ProductSaveDTO();
+        request.setCategory(" Catalogo ");
+        request.setType(ProductType.PHYSICAL);
+        request.setStockProduct(5);
+
+        service.saveProduct(request);
+        verify(products).saveProduct(argThat(saved -> saved instanceof ProductPhysical physical
+                && physical.getStockProduct() == 5 && physical.isActive()
+                && "Catalogo".equals(physical.getCategory())));
+
+        request.setType(ProductType.DIGITAL);
+        assertEquals("Digital product must have a download link",
+                assertThrows(InvalidRequestException.class, () -> service.saveProduct(request)).getMessage());
+
+        request.setDownloadLink("https://example.com/file");
+        request.setStockProduct(null);
+        service.saveProduct(request);
+        verify(products).saveProduct(argThat(saved -> saved instanceof ProductDigital digital
+                && "https://example.com/file".equals(digital.getDownloadLink()) && digital.isActive()
+                && "Catalogo".equals(digital.getCategory())));
+    }
+
+    @Test
+    void mappedProductsKeepTheTypeOfTheirEntity() {
+        ModelMapper mapper = new ModelMapperConfig().modelMapper();
+        ProductSaveDTO request = new ProductSaveDTO();
+        request.setType(ProductType.DIGITAL);
+
+        assertEquals(ProductType.DIGITAL, mapper.map(request, ProductDigital.class).getType());
+        assertEquals(ProductType.PHYSICAL, mapper.map(request, ProductPhysical.class).getType());
     }
 
     @Test

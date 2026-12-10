@@ -22,16 +22,19 @@ public class PaymentRefundService {
     private static final Logger log = LoggerFactory.getLogger(PaymentRefundService.class);
 
     private final PaymentRefundPersistence persistence;
+    private final PaymentRefundQueryService queries;
     private final PaymentOrderReader paymentOrders;
     private final PaymentConfirmationService confirmations;
     private final RefundDispatcher dispatcher;
 
     public PaymentRefundService(
             PaymentRefundPersistence persistence,
+            PaymentRefundQueryService queries,
             PaymentOrderReader paymentOrders,
             PaymentConfirmationService confirmations,
             RefundDispatcher dispatcher) {
         this.persistence = persistence;
+        this.queries = queries;
         this.paymentOrders = paymentOrders;
         this.confirmations = confirmations;
         this.dispatcher = dispatcher;
@@ -56,7 +59,7 @@ public class PaymentRefundService {
 
     @Transactional(readOnly = true)
     public List<PaymentRefundResponseDTO> getRefundHistory(String email, Long paymentId) {
-        return persistence.getRefundHistory(email, paymentId);
+        return queries.getRefundHistory(email, paymentId);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -77,7 +80,7 @@ public class PaymentRefundService {
             // Keep the recorded result if the follow-up synchronization is unavailable.
             log.warn("Reembolso {} pendiente de sincronizacion verificable", refundId);
         }
-        return persistence.getRefundById(email, paymentId, refundId);
+        return queries.getRefundById(email, paymentId, refundId);
     }
 
     private PaymentOrderReader.VerifiedOrder synchronize(String providerOrderId) {
@@ -89,18 +92,18 @@ public class PaymentRefundService {
 
     @Transactional(readOnly = true)
     public PaymentRefundResponseDTO getRefund(String email, Long paymentId) {
-        return persistence.getRefund(email, paymentId);
+        return queries.getRefund(email, paymentId);
     }
 
     @Transactional(readOnly = true)
     public Page<PaymentRefundAttemptResponseDTO> getAttempts(
             String email, Long paymentId, Pageable pageable) {
-        return persistence.getAttempts(email, paymentId, pageable);
+        return queries.getAttempts(email, paymentId, pageable);
     }
 
     @Transactional(readOnly = true)
     public Page<PaymentRefundAttemptResponseDTO> getAttemptsForRefund(
             String email, Long paymentId, String refundId, Pageable pageable) {
-        return persistence.getAttemptsForRefund(email, paymentId, refundId, pageable);
+        return queries.getAttemptsForRefund(email, paymentId, refundId, pageable);
     }
 }

@@ -7,7 +7,7 @@ import com.api.crud.DTO.CartHistoryResponseDTO;
 import com.api.crud.DTO.ChangeReasonRequestDTO;
 import com.api.crud.exceptions.ResourceNotFoundException;
 import com.api.crud.services.AdministrativeHistoryService;
-import com.api.crud.services.CartItemService;
+import com.api.crud.services.AdminCartService;
 import com.api.crud.services.CartService;
 
 import jakarta.validation.Valid;
@@ -37,16 +37,16 @@ public class AdminCartController {
 
     private final CartService cartService;
 
-    private final CartItemService cartItemService;
+    private final AdminCartService adminCartService;
 
     private final AdministrativeHistoryService historyService;
 
     public AdminCartController(
             CartService cartService,
-            CartItemService cartItemService,
+            AdminCartService adminCartService,
             AdministrativeHistoryService historyService) {
         this.cartService = cartService;
-        this.cartItemService = cartItemService;
+        this.adminCartService = adminCartService;
         this.historyService = historyService;
     }
 
@@ -68,7 +68,7 @@ public class AdminCartController {
             Authentication authentication,
             @PathVariable @Positive Long id,
             @Valid @RequestBody ChangeReasonRequestDTO dto) {
-        cartItemService.changeAdminCartState(authentication.getName(), id, false, dto.getReason());
+        adminCartService.changeAdminCartState(authentication.getName(), id, false, dto.getReason());
         return ResponseEntity.noContent().build();
     }
 
@@ -77,7 +77,7 @@ public class AdminCartController {
             Authentication authentication,
             @PathVariable @Positive Long id,
             @Valid @RequestBody ChangeReasonRequestDTO dto) {
-        cartItemService.changeAdminCartState(authentication.getName(), id, true, dto.getReason());
+        adminCartService.changeAdminCartState(authentication.getName(), id, true, dto.getReason());
         return ResponseEntity.noContent().build();
     }
 
@@ -86,7 +86,7 @@ public class AdminCartController {
             Authentication authentication,
             @PathVariable @Positive Long id,
             @Valid @RequestBody ChangeReasonRequestDTO dto) {
-        cartItemService.deleteAdminCart(authentication.getName(), id, dto.getReason());
+        adminCartService.deleteAdminCart(authentication.getName(), id, dto.getReason());
         return ResponseEntity.noContent().build();
     }
 

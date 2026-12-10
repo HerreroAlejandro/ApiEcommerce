@@ -17,7 +17,7 @@ public class DigitalDownloadEmailListener {
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    public void send(DigitalDeliveryService.DigitalDownloadReady event) {
+    public void send(DigitalOrderAccessService.DigitalDownloadReady event) {
         try {
             email.sendEmail(
                     event.email(),

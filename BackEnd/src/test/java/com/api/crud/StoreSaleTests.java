@@ -37,6 +37,7 @@ class StoreSaleTests {
     private OrderWorkflowDao workflow;
     private ProductLockDao productLocks;
     private OrderDao orders;
+    private OrderLookupDao orderLookup;
     private UserDao users;
     private StoreSaleDao sales;
     private PhysicalReturnDao returnDao;
@@ -59,13 +60,14 @@ class StoreSaleTests {
         workflow = mock(OrderWorkflowDao.class);
         productLocks = mock(ProductLockDao.class);
         orders = mock(OrderDao.class);
+        orderLookup = mock(OrderLookupDao.class);
         users = mock(UserDao.class);
         sales = mock(StoreSaleDao.class);
         returnDao = mock(PhysicalReturnDao.class);
         payments = mock(PaymentDao.class);
         var shipments = mock(OrderShipmentStatusDao.class);
         queries = new OrderQueryService(
-                orders, users, mock(OrderQueryDao.class), shipments, payments, mapper);
+                orderLookup, users, mock(OrderQueryDao.class), shipments, payments, mapper);
         OrderShippingService shipping = new OrderShippingService(mapper, VALIDATORS.getValidator());
         ReflectionTestUtils.setField(shipping, "flatRate", "0.00");
         cashier = new UserModel();
@@ -84,7 +86,7 @@ class StoreSaleTests {
         product.setStockProduct(5);
         when(productLocks.lockProduct(4L)).thenReturn(product);
         when(workflow.lockOrder(10L)).thenAnswer(call -> saved);
-        when(orders.getOrderById(10L)).thenAnswer(call -> Optional.ofNullable(saved));
+        when(orderLookup.getOrderById(10L)).thenAnswer(call -> Optional.ofNullable(saved));
         when(sales.getByReference(anyString()))
                 .thenAnswer(
                         call ->
@@ -123,14 +125,18 @@ class StoreSaleTests {
                         VALIDATORS.getValidator(),
                         new InventoryService(productLocks),
                         mock(ReplacementShipmentDao.class));
+        var orderInventory = new InventoryService(productLocks);
         lifecycle =
                 new OrderService(
                         orders,
+                        orderLookup,
                         users,
                         workflow,
                         mapper,
                         shipping,
-                        new InventoryService(productLocks));
+                        orderInventory,
+                        List.of(new PhysicalProductOrderPreparation(orderInventory),
+                                new DigitalProductOrderPreparation()));
         fulfillment = new OrderFulfillmentService(users, workflow, shipments, shipping, lifecycle);
         expiration = new OrderExpirationService(workflow, new InventoryService(productLocks));
         service =
@@ -471,7 +477,7 @@ class StoreSaleTests {
                 () -> queries.getMyOrder("customer@example.com", 10L));
         OrderItemDao items = mock(OrderItemDao.class);
         when(items.getOrderItemById(20L)).thenReturn(Optional.of(saved.getItemsOrder().get(0)));
-        OrderItemService itemService = new OrderItemService(items, orders, users, mapper);
+        OrderItemService itemService = new OrderItemService(items, orderLookup, users, mapper);
         assertThrows(
                 ResourceNotFoundException.class,
                 () -> itemService.getMyItem("customer@example.com", 20L));
@@ -479,26 +485,15 @@ class StoreSaleTests {
                 ResourceNotFoundException.class,
                 () -> itemService.getMyItems("customer@example.com", 10L));
         MercadoPagoClient client = mock(MercadoPagoClient.class);
-        PaymentService paymentService =
-                new PaymentService(
-                        mock(PaymentCheckoutPersistence.class),
-                        mock(PaymentConfirmationService.class),
-                        client,
-                        client,
-                        mock(MercadoPagoWebhookVerifier.class),
-                        payments,
-                        orders,
-                        users,
-                        mapper,
-                        mock(ChargebackService.class), mock(LatePaymentService.class));
+        PaymentQueryService paymentQueries = new PaymentQueryService(payments, orderLookup, users, mapper);
         assertThrows(
                 ResourceNotFoundException.class,
-                () -> paymentService.getMyPayments("customer@example.com", 10L));
+                () -> paymentQueries.getMyPayments("customer@example.com", 10L));
         MercadoPagoProperties properties = new MercadoPagoProperties();
         properties.setEnabled(true);
         PaymentCheckoutPersistence checkout =
                 new PaymentCheckoutPersistence(
-                        payments, orders, workflow, users, client, properties, mapper);
+                        payments, orderLookup, workflow, users, client, properties, mapper);
         assertThrows(
                 ResourceNotFoundException.class,
                 () -> checkout.existingReference("customer@example.com", 10L));

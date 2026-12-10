@@ -77,6 +77,14 @@ public class OrderItem {
 
     public OrderItem() {}
 
+    public boolean requiresDigitalDownload() {
+        return productOrderItem != null && productOrderItem.requiresDigitalDownload();
+    }
+
+    public boolean hasHistoricalDownloadLink() {
+        return digitalDownloadLink != null && !digitalDownloadLink.isBlank();
+    }
+
     public int getFulfillmentQuantity() {
         return amountOrderItem - canceledQuantity;
     }

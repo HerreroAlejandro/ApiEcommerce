@@ -29,13 +29,14 @@ public class ProductPhysical extends Product {
             String description,
             String imageUrl,
             String category,
-            ProductType type,
             int stockProduct) {
-        super(nameProduct, priceProduct, description, imageUrl, category, type);
+        super(nameProduct, priceProduct, description, imageUrl, category, ProductType.PHYSICAL);
         this.stockProduct = stockProduct;
     }
 
-    public ProductPhysical() {}
+    public ProductPhysical() {
+        super(ProductType.PHYSICAL);
+    }
 
     @Override
     public boolean requiresShipping() {
